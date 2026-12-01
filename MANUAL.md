@@ -62,7 +62,24 @@ Single Editor（SE）把播放、波形查看和单文件编辑放在同一个�
 
 打开对话框支持一次选择多个文件。文件进入播放列表，当前项显示在波形区域。某个扩展名出现在文件列表中，并不保证其中每一种编码都能解码；错误会在当前操作状态中说明。
 
-普通格式以 WAV、AIFF、FLAC、Ogg Vorbis、MP3 为主；特殊游戏格式、系统媒体格式和视频音频取决于对应解码能力。
+| 音频来源 | 打开与编辑 | 保存方式 |
+|---|---|---|
+| WAV、AIFF/AIF、FLAC、Ogg Vorbis、MP3 | 直接打开 | 可保存或导出，编码选项见下文 |
+| M4A | 支持无 DRM 的 AAC 和 Apple Lossless（ALAC） | **Save As** 或 **Export Audio** 到 WAV、FLAC 等 |
+| Ogg Opus（.opus） | 打开时解码，保留声道与播放时长 | **Save As** 或 **Export Audio** |
+| AIFF-C（.aifc） | 支持整数 PCM（NONE、twos、sowt）及 32 位浮点（fl32、FL32） | **Save As** 或 **Export Audio** |
+
+M4A 和 Opus 使用随包提供的解码器。首次打开会准备可编辑的音频，可取消，再次打开可复用缓存。文件信息中的 **Decoded float** 指编辑时的样本表示。它与录音设备写入的 32 位浮点源文件有不同含义。
+
+### 32 位浮点录音的峰值
+
+打开 32-bit float WAV 或浮点 AIFF-C 后，波形标题栏出现 **32 FLOAT** 徽标。数值是所有声道中的最高采样峰值，单位为 dBFS。超过 0 dBFS 时，波形会留出空间并以暖色显示超出的部分。
+
+![32 位浮点录音的实际波形，徽标显示 +5.0 dBFS，橙色波峰越过 0 dBFS 参考线](docs/media/float-headroom.png)
+
+1. 在徽标上按住鼠标向下拖，观察读数和峰形，播放试听。向上拖则提高电平。这个控制作用于整段录音的所有声道。
+2. 例如原峰值为 **+5 dBFS**，往下调 **8 dB** 后，峰值约为 **−3 dBFS**。点 **Apply** 确认这次编辑，**Ctrl+Z** 可以撤销。尚在预览时，双击徽标可归零本次增益。
+3. **Save As → WAV** 可保留 32 位浮点。准备交付整数 PCM 时，先将峰值降到 0 dBFS 以下，再选择 AIFF 或 FLAC 的目标位深。已经在话筒、前级或录音设备里削平的波形，降低电平后仍然是平的。
 
 ### 使用播放列表
 
@@ -182,7 +199,7 @@ Single Editor（SE）把播放、波形查看和单文件编辑放在同一个�
 
 **Export Audio** 可以在标题栏 **File** 或命令面板中找到。导出目标必须与当前来源不同；导出不是“保存当前文件”。当前导出的是文档音频结果，不是只输出拖选的片段，也不是设备监听路由的录制。
 
-可写扩展名为 **WAV、AIFF/AIF、FLAC、Ogg Vorbis、MP3**。WEM、BNK 和视频容器没有原位回写功能；需要时把可编辑的解码音频另存为支持的格式。
+可写扩展名为 **WAV、AIFF/AIF、FLAC、Ogg Vorbis、MP3**。M4A、Opus、AIFF-C、WEM、BNK 和视频容器保留源文件，编辑结果可另存为支持的格式。
 
 ### 编码选项
 
@@ -192,7 +209,8 @@ Single Editor（SE）把播放、波形查看和单文件编辑放在同一个�
 |---|---|
 | MP3 | 96、128、160、192、256、320 kbps |
 | Ogg Vorbis | Quality 0–10 |
-| FLAC | Compression Level 0–8 |
+| AIFF/AIF | 8、16 或 24 位整数 PCM |
+| FLAC | 16 或 24 位整数 PCM，Compression Level 0–8 |
 
 MP3 与 Ogg Vorbis 是有损编码。对它们执行原位保存会再次编码；SE 会在当前文档会话首次执行这类覆盖时提醒。希望避免重复有损编码时，可先另存 WAV 或 FLAC。
 

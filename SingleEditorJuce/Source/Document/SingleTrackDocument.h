@@ -73,6 +73,7 @@ public:
         // its original locator cannot erase a live document or its dirty state.
         // This is never source identity or permission to overwrite that path.
         bool sourceAdmitted = false;
+        bool isFloat32Source = false;
 
         bool isValid() const noexcept { return numSamples > 0 && (sourceAdmitted || recoveryBacked || file.existsAsFile()); }
     };
@@ -365,6 +366,8 @@ public:
         int mp3BitrateKbps = 192;
         int oggQualityIndex = 6;
         int flacCompressionLevel = 5;
+        // Zero preserves a supported source depth, otherwise uses 24-bit PCM.
+        int pcmBitDepth = 0;
     };
 
     struct SourceFileIdentity

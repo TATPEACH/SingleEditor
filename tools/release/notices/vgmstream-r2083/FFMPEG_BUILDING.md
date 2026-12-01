@@ -1,6 +1,6 @@
 # FFmpeg 对应源码、修改与构建说明
 
-Single Editor 通过独立 vgmstream helper 使用 FFmpeg。本包的四个 x86 DLL 使用 **FFmpeg n5.1.2，LGPL-2.1-or-later**，并静态包含 **Opus 1.3.1**（保留其 BSD 许可及专利声明）。SE 自有代码的 AGPL-3.0-only 不替代这些库的许可。
+Single Editor 的 vgmstream 游戏音频解码器和 SEAudioDecode 音频导入程序共用四个 x86 DLL，使用 **FFmpeg n5.1.2，LGPL-2.1-or-later**，并静态包含 **Opus 1.3.1**（保留其 BSD 许可及专利声明）。音频导入程序的源码位于 `SingleEditorJuce/AudioImportWorker`。SE 自有代码的 AGPL-3.0-only 不替代这些库的许可。
 
 ## 对应的二进制和源码
 

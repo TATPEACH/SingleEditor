@@ -1,5 +1,5 @@
-Single Editor uses libraries from the FFmpeg project through its optional
-vgmstream helper: FFmpeg n5.1.2, licensed under LGPL version 2.1 or later.
+Single Editor uses FFmpeg n5.1.2 (LGPL version 2.1 or later) in its optional
+vgmstream and SEAudioDecode helpers. Both load the same four shared libraries.
 The selected FFmpeg libraries also contain Opus 1.3.1 under its own license.
 
 License texts and source/build details are included at:

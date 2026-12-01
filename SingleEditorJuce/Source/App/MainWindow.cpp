@@ -1039,7 +1039,7 @@ void MainWindow::beginStartupAudioPrepare(const juce::File& file)
 
     // Optional video/WEM reaches Main's lazy session failure owner once. Do not
     // decode here and automatically decode again through the fallback open.
-    if (file.hasFileExtension("wem") || WindowsMediaAudioService::isSupportedVideoExtension(file.getFileExtension()))
+    if (file.hasFileExtension("wem") || WindowsMediaAudioService::needsDecodedAudio(file))
     { completeStartupAudioPrepare(token, file, {}, {}, {}); return; }
 
     if (auto* host = dynamic_cast<StartupHostComponent*>(getContentComponent()))

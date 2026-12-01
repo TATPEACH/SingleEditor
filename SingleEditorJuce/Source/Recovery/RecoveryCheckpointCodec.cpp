@@ -21,10 +21,11 @@ juce::var object(std::initializer_list<std::pair<juce::Identifier, juce::var>> f
     for (const auto& field : fields) result->setProperty(field.first, field.second);
     return juce::var(result.release());
 }
-bool keys(const juce::var& value, std::initializer_list<const char*> names)
+bool keys(const juce::var& value, std::initializer_list<const char*> names, const char* optionalKey = nullptr)
 {
     const auto* obj = value.getDynamicObject();
-    if (!obj || obj->getProperties().size() != static_cast<int>(names.size())) return false;
+    if (!obj || obj->getProperties().size() != static_cast<int>(names.size())
+        + (optionalKey && value.hasProperty(optionalKey) ? 1 : 0)) return false;
     for (const auto* name : names) if (!value.hasProperty(name)) return false;
     return true;
 }
@@ -141,17 +142,20 @@ juce::var encodeState(const State& state)
         envelope.add(juce::var(juce::Array<juce::var> {
             juce::String::toHexString(static_cast<juce::int64>(std::bit_cast<uint64_t>(point.timeSeconds))).paddedLeft('0', 16),
             juce::String::toHexString(std::bit_cast<uint32_t>(point.gain)).paddedLeft('0', 8) }));
-    return object({ { "file", info.file.getFullPathName() }, { "format", info.formatName }, { "metadata", juce::var(metadata) },
+    auto result = object({ { "file", info.file.getFullPathName() }, { "format", info.formatName }, { "metadata", juce::var(metadata) },
         { "rate", info.sampleRate }, { "channels", info.numChannels }, { "bits", info.bitsPerSample }, { "frames", info.numSamples },
         { "layout", encodeLayout(info.channelLayout) }, { "envelope_format", "f64-f32-hex" },
         { "envelope", juce::var(envelope) }, { "timeline_edits", state.hasTimelineEdits },
         { "safe_keys", strings(state.safeTimelineMetadataKeys) }, { "transformed_keys", strings(state.transformedMetadataKeys) },
         { "audio_revision", state.audioRevision }, { "envelope_revision", state.envelopeRevision }, { "generation", state.changeGeneration } });
+    if (info.isFloat32Source) result.getDynamicObject()->setProperty("float32_source", true);
+    return result;
 }
 bool decodeState(const juce::var& json, State& state)
 {
     if (!keys(json, { "file", "format", "metadata", "rate", "channels", "bits", "frames", "layout", "envelope_format", "envelope", "timeline_edits",
-                     "safe_keys", "transformed_keys", "audio_revision", "envelope_revision", "generation" })
+                     "safe_keys", "transformed_keys", "audio_revision", "envelope_revision", "generation" }, "float32_source")
+        || (json.hasProperty("float32_source") && !json["float32_source"].isBool())
         || !path(json["file"]) || !string(json["format"], 256) || !json["metadata"].isArray()
         || json["metadata"].size() > static_cast<int>(maxMetadataEntries) || !number(json["rate"])
         || !integer(json["channels"], 1, 32) || !integer(json["bits"], 1, 64)
@@ -163,6 +167,7 @@ bool decodeState(const juce::var& json, State& state)
     info.file = juce::File(json["file"].toString()); info.formatName = json["format"].toString();
     info.sampleRate = static_cast<double>(json["rate"]); info.numChannels = static_cast<int>(json["channels"]);
     info.bitsPerSample = static_cast<int>(json["bits"]); info.numSamples = static_cast<int64_t>(json["frames"]);
+    info.isFloat32Source = info.bitsPerSample == 32 && static_cast<bool>(json["float32_source"]);
     if (info.sampleRate < 1 || info.sampleRate > 768000 || !decodeLayout(json["layout"], info.numChannels, info.channelLayout)) return false;
     info.durationSeconds = static_cast<double>(info.numSamples) / info.sampleRate;
     for (const auto& pair : *json["metadata"].getArray())

@@ -13,6 +13,7 @@
 
 namespace singleeditor
 {
+class FloatPeakControl;
 class WaveformViewComponent final : public juce::Component,
                                     private juce::ChangeListener,
                                     private juce::Timer
@@ -75,6 +76,8 @@ public:
     std::function<void(std::optional<juce::Range<double>>)> onSelectionChanged;
     std::function<void(int sourceChannel, bool extendSelection)> onSourceChannelSelectionGesture;
     std::function<void()> onWholeFileSelectionGesture;
+    std::function<void(double)> onFilePeakTrim;
+    void refreshFloatPeak();
     std::function<void(bool hasFullWaveform)> onWaveformPresentation;
     std::function<void()> onVisualContentChanged;
     std::function<void(ViewMode)> onViewModeRequested;
@@ -133,6 +136,9 @@ private:
     WaveformModel& waveformModel;
     juce::Label waveformTitle;
     juce::Label selectionSummary;
+    std::unique_ptr<FloatPeakControl> floatPeak;
+    juce::File floatPeakFile;
+    float floatPeakHeadroom = 1.0f;
     juce::TextButton viewOptionsButton { "View" };
     juce::TextButton returnToGeneralButton { "Back" };
     bool simplePresentation = false;

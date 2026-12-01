@@ -25,7 +25,7 @@ float referenceGainForSample(const ResolvedAudioSelection& selection,
 
     const auto fadeSamples = juce::jmin<int64_t>(
         boundaryCrossfadeSamples, selection.sampleRange.getLength() / 2);
-    if (fadeSamples <= 0)
+    if (selection.wholeDuration || fadeSamples <= 0)
         return linearGain;
 
     const auto fromStart = absoluteSample - selection.sampleRange.getStart();

@@ -5494,4 +5494,28 @@ single_editor_declare_code_unit(
         "juce::ActionBroadcaster::ActionMessage" ".?AVActionMessage@ActionBroadcaster@juce@@")
 
 
+if(MSVC AND CMAKE_GENERATOR MATCHES "^Visual Studio")
+    include(ExternalProject)
+    set(SINGLE_EDITOR_VGMSTREAM_SDK "" CACHE PATH "Optional offline vgmstream r2083 source for the audio import helper")
+    set(import_build "${CMAKE_CURRENT_BINARY_DIR}/audio-import-win32")
+    ExternalProject_Add(SingleEditorAudioImport
+        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/AudioImportWorker"
+        BINARY_DIR "${import_build}"
+        CMAKE_GENERATOR "${CMAKE_GENERATOR}" CMAKE_GENERATOR_PLATFORM Win32
+        CMAKE_ARGS "-DSINGLE_EDITOR_VGMSTREAM_SDK=${SINGLE_EDITOR_VGMSTREAM_SDK}"
+        BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release
+        BUILD_ALWAYS TRUE INSTALL_COMMAND "" EXCLUDE_FROM_ALL TRUE)
+    foreach(app SingleEditor SingleEditorCLI SingleEditorDocumentTests SingleEditorCliTests)
+        set(import_runtime "$<TARGET_FILE_DIR:${app}>/VGM/vgmstream-win")
+        add_custom_target(${app}AudioImportRuntime
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${import_runtime}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${import_build}/Release/SEAudioDecode.exe" "${import_build}/Release/avcodec-vgmstream-59.dll"
+                "${import_build}/Release/avformat-vgmstream-59.dll" "${import_build}/Release/avutil-vgmstream-57.dll"
+                "${import_build}/Release/swresample-vgmstream-4.dll" "${import_runtime}" VERBATIM)
+        add_dependencies(${app}AudioImportRuntime SingleEditorAudioImport)
+        add_dependencies(${app} ${app}AudioImportRuntime)
+    endforeach()
+endif()
+
 single_editor_write_code_intent()

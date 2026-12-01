@@ -14,7 +14,7 @@ PlaylistModel::EntryKind classifyEntryKind(const juce::File& file) noexcept
         return PlaylistModel::EntryKind::wem;
     if (ext == ".mp4" || ext == ".mov" || ext == ".mkv" || ext == ".avi" || ext == ".wmv" || ext == ".webm")
         return PlaylistModel::EntryKind::video;
-    if (ext == ".wav" || ext == ".flac" || ext == ".aif" || ext == ".aiff" || ext == ".ogg" || ext == ".mp3" || ext == ".wma")
+    if (file.hasFileExtension("wav;flac;aif;aiff;aifc;ogg;mp3;wma;m4a;opus"))
         return PlaylistModel::EntryKind::audio;
 
     return PlaylistModel::EntryKind::unknown;

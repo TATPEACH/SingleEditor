@@ -62,11 +62,15 @@ struct DiagnosticConsoleCancellation final
 };
 }
 
+#if JUCE_WINDOWS
+int wmain(int argc, wchar_t* argv[])
+#else
 int main(int argc, char* argv[])
+#endif
 {
     juce::StringArray arguments;
     for (int index = 1; index < argc; ++index)
-        arguments.add(juce::String::fromUTF8(argv[index]));
+        arguments.add(juce::String(argv[index]));
 
     if (const auto worker = singleeditor::diagnostics::CodecDiagnosticProbe::tryWorker(arguments)) return *worker;
     if (const auto worker = singleeditor::diagnostics::DeviceDiagnosticProbe::tryWorker(arguments)) return *worker;

@@ -77,6 +77,7 @@ media::SourceFileWitness::Ptr sourceFactsForReader(const media::SourceFileLease*
     auto facts = std::make_shared<media::SourceFileWitness>(*lease->witness());
     facts->readerFormat = reader.getFormatName(); facts->sampleRate = reader.sampleRate;
     facts->channels = static_cast<int>(reader.numChannels); facts->bitsPerSample = static_cast<int>(reader.bitsPerSample);
+    facts->isFloat32 = reader.usesFloatingPointData && reader.bitsPerSample == 32;
     facts->frames = reader.lengthInSamples;
     return facts;
 }
@@ -108,7 +109,7 @@ std::unique_ptr<juce::AudioFormatReader> createDirectStandardAudioReaderForFile(
         return createReaderWithFormat(format, file);
     }
 
-    if (extension == ".aif" || extension == ".aiff")
+    if (extension == ".aif" || extension == ".aiff" || extension == ".aifc")
     {
         juce::AiffAudioFormat format;
         return createReaderWithFormat(format, file);
@@ -158,7 +159,7 @@ std::shared_ptr<juce::MemoryMappedAudioFormatReader> createDirectMappedReaderFor
         return createMappedReaderWithFormat(format, file, mapEntireFileOnCreate);
     }
 
-    if (extension == ".aif" || extension == ".aiff")
+    if (extension == ".aif" || extension == ".aiff" || extension == ".aifc")
     {
         juce::AiffAudioFormat format;
         return createMappedReaderWithFormat(format, file, mapEntireFileOnCreate);
@@ -814,7 +815,7 @@ SingleTrackDocument::SaveMetadataReport buildSaveMetadataReport(
     {
         const auto targetCanPreserve = (targetExtension == ".wav" && sourceExtension == ".wav")
                                     || ((targetExtension == ".aif" || targetExtension == ".aiff")
-                                        && (sourceExtension == ".aif" || sourceExtension == ".aiff"))
+                                        && (sourceExtension == ".aif" || sourceExtension == ".aiff" || sourceExtension == ".aifc"))
                                     || (targetExtension == ".ogg" && isOggMetadataKey(key))
                                     || (targetExtension == ".wav" && key.equalsIgnoreCase("ChannelMask"));
         classify(key, targetCanPreserve);
@@ -824,7 +825,7 @@ SingleTrackDocument::SaveMetadataReport buildSaveMetadataReport(
     {
         const auto isUnsupported = label.startsWith("Unsupported ");
         const auto sameWave = sourceExtension == ".wav" && targetExtension == ".wav";
-        const auto sameAiff = (sourceExtension == ".aif" || sourceExtension == ".aiff")
+        const auto sameAiff = (sourceExtension == ".aif" || sourceExtension == ".aiff" || sourceExtension == ".aifc")
                            && (targetExtension == ".aif" || targetExtension == ".aiff");
         const auto targetCanPreserve = !isUnsupported
                                     && ((sameWave && !label.startsWith("FLAC") && !label.startsWith("ID3"))
@@ -935,6 +936,8 @@ SingleTrackDocument::FileInfo makeFileInfoFromReader(const juce::File& file, con
     info.sampleRate = reader.sampleRate;
     info.numChannels = static_cast<int>(reader.numChannels);
     info.bitsPerSample = reader.bitsPerSample;
+    info.isFloat32Source = reader.usesFloatingPointData && reader.bitsPerSample == 32
+                        && file.hasFileExtension("wav;bwf;aif;aiff;aifc");
     info.numSamples = reader.lengthInSamples;
     info.durationSeconds = reader.sampleRate > 0.0 ? static_cast<double>(reader.lengthInSamples) / reader.sampleRate : 0.0;
     info.channelLayout = makeChannelLayoutForMetadata(info.numChannels, info.metadata);
@@ -963,7 +966,7 @@ bool supportsMemoryMappedOpen(const juce::File& file)
     const auto extension = file.getFileExtension().toLowerCase();
     return extension == ".wav"
         || extension == ".aif"
-        || extension == ".aiff";
+        || extension == ".aiff" || extension == ".aifc";
 }
 
 bool shouldMapEntireFileOnOpen(const juce::File& file)
@@ -1288,7 +1291,7 @@ std::unique_ptr<juce::AudioFormatReader> SingleTrackDocument::createReaderForFil
     if (auto reader = createDirectStandardAudioReaderForFile(file))
         return reader;
 
-    if (WindowsMediaAudioService::isSupportedVideoExtension(file.getFileExtension()))
+    if (WindowsMediaAudioService::needsDecodedAudio(file))
     {
         juce::String errorMessage;
         const auto cacheFile = WindowsMediaAudioService::getOrCreateVideoAudioCache(file, errorMessage);
@@ -1321,9 +1324,9 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
     // unsupported source cannot provide proof, ordinary reading still works;
     // a later recovery consumer must report that missing proof explicitly.
     std::unique_ptr<media::SourceFileLease> sourceLease;
-    if (file.hasFileExtension("wav;aif;aiff;flac;ogg;mp3")) media::SourceFileLease::open(file, sourceLease);
+    if (file.hasFileExtension("wav;aif;aiff;aifc;flac;ogg;mp3")) media::SourceFileLease::open(file, sourceLease);
     prepared.readerSourceFile = file;
-    if (WindowsMediaAudioService::isSupportedVideoExtension(file.getFileExtension()))
+    if (WindowsMediaAudioService::needsDecodedAudio(file))
     {
         prepared.readerSourceFile = WindowsMediaAudioService::getOrCreateVideoAudioCache(file,
                                                                                          prepared.errorMessage, optionalOperation);
@@ -1337,7 +1340,7 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
         prepared.ownedReader = createDirectStandardAudioReaderForFile(prepared.readerSourceFile);
         if (prepared.ownedReader == nullptr)
         {
-            prepared.errorMessage = "The decoded video audio cache could not be opened.";
+            prepared.errorMessage = "The decoded audio cache could not be opened.";
             return prepared;
         }
 
@@ -1346,11 +1349,12 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
         {
             prepared.ownedReader.reset();
             if (prepared.errorMessage.isEmpty())
-                prepared.errorMessage = "The decoded video audio cache contains no readable samples.";
+                prepared.errorMessage = "The decoded audio cache contains no readable samples.";
             return prepared;
         }
-        prepared.info.formatName = file.getFileExtension().trimCharactersAtStart(".").toUpperCase()
-                                 + " audio track";
+        prepared.info.formatName = file.hasFileExtension("opus") ? "Ogg Opus"
+            : file.hasFileExtension("m4a") ? "M4A"
+            : file.getFileExtension().trimCharactersAtStart(".").toUpperCase() + " audio track";
         prepared.sourceFileWitness = sourceFactsForReader(sourceLease.get(), *prepared.ownedReader);
         return prepared;
     }
@@ -1870,7 +1874,16 @@ SingleTrackDocument::FileInfo SingleTrackDocument::getFileInfo() const
     const juce::ScopedLock sl(stateLock);
     auto info = currentState->info;
     if (documentTargetFile != juce::File())
+    {
         info.file = documentTargetFile;
+        if (documentSourceVersion && documentSourceVersion->file == documentTargetFile
+            && documentSourceVersion->bitsPerSample > 0 && info.file != currentState->info.file)
+        {
+            info.bitsPerSample = documentSourceVersion->bitsPerSample;
+            info.formatName = documentSourceVersion->readerFormat;
+            info.isFloat32Source = documentSourceVersion->isFloat32 && info.file.hasFileExtension("wav;bwf;aif;aiff;aifc");
+        }
+    }
     return info;
 }
 
@@ -2656,6 +2669,8 @@ bool SingleTrackDocument::canSaveToFile(const juce::File& targetFile) const
         return false;
 
     const auto info = getFileInfo();
+    if (targetFile == info.file && targetFile.hasFileExtension("aif;aiff") && info.bitsPerSample > 24)
+        return false;
     return !targetFile.hasFileExtension(".mp3") || !info.isValid() || info.numChannels <= 2;
 }
 
@@ -2715,6 +2730,8 @@ SingleTrackDocument::SaveSnapshot SingleTrackDocument::createSaveSnapshot(
             sourceInfo = std::move(currentTargetInfo);
     }
     sourceInfo.file = currentFile;
+    if (intent == SaveIntent::checkpoint && resolvedTarget.hasFileExtension("aif;aiff;flac"))
+        encodingOptions.pcmBitDepth = sourceInfo.bitsPerSample;
     auto metadataReport = buildSaveMetadataReport(sourceInfo,
                                                   resolvedTarget,
                                                   intent,
@@ -2930,6 +2947,7 @@ SingleTrackDocument::SaveWriteResult SingleTrackDocument::writeSaveSnapshot(cons
     auto publishedFacts = std::make_shared<media::SourceFileWitness>(*published->witness());
     publishedFacts->readerFormat = renderedInfo.formatName; publishedFacts->sampleRate = renderedInfo.sampleRate;
     publishedFacts->channels = renderedInfo.numChannels; publishedFacts->bitsPerSample = renderedInfo.bitsPerSample;
+    publishedFacts->isFloat32 = renderedInfo.isFloat32Source;
     publishedFacts->frames = renderedInfo.numSamples;
     result.publication = std::shared_ptr<const SavePublication>(new SavePublication(snapshot, std::move(publishedFacts), replacedVersion));
 #else
@@ -3308,7 +3326,15 @@ bool SingleTrackDocument::writeStateAudioToFile(const State& state,
     if (stream == nullptr)
         return false;
 
-    const auto bits = state.info.bitsPerSample > 0 ? state.info.bitsPerSample : 24;
+    auto bits = state.info.bitsPerSample > 0 ? state.info.bitsPerSample : 24;
+    if (targetFile.hasFileExtension("aif;aiff;flac"))
+    {
+        const auto depths = writerFormat->getPossibleBitDepths();
+        bits = encodingOptions.pcmBitDepth != 0 ? encodingOptions.pcmBitDepth
+                                                : depths.contains(bits) ? bits : 24;
+        if (!depths.contains(bits))
+            return false;
+    }
     std::unordered_map<juce::String, juce::String> metadataValues;
     const auto metadataKeys = state.info.metadata.getAllKeys();
     for (const auto& key : metadataKeys)
@@ -3327,6 +3353,13 @@ bool SingleTrackDocument::writeStateAudioToFile(const State& state,
                            .withMetadataValues(metadataValues);
 
     const auto targetExtension = targetFile.getFileExtension().toLowerCase();
+    if (bits == 32 && targetFile.hasFileExtension("wav;bwf")
+        && state.info.file.hasFileExtension("wav;bwf;aif;aiff;aifc"))
+    {
+        using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
+        writerOptions = writerOptions.withSampleFormat(state.info.isFloat32Source
+            ? SampleFormat::floatingPoint : SampleFormat::integral);
+    }
     if (targetExtension == ".ogg")
         writerOptions = writerOptions.withQualityOptionIndex(
             juce::jlimit(0, 10, encodingOptions.oggQualityIndex));

@@ -2,6 +2,10 @@
   "schema": "singleeditor.release-payload-policy",
   "version": 6,
   "source_exclusions": [
+    { "source": "candidate", "path": "VGM/vgmstream-win/avcodec-vgmstream-59.dll", "reason": "Shared DLL selected from the pinned vgmstream runtime." },
+    { "source": "candidate", "path": "VGM/vgmstream-win/avformat-vgmstream-59.dll", "reason": "Shared DLL selected from the pinned vgmstream runtime." },
+    { "source": "candidate", "path": "VGM/vgmstream-win/avutil-vgmstream-57.dll", "reason": "Shared DLL selected from the pinned vgmstream runtime." },
+    { "source": "candidate", "path": "VGM/vgmstream-win/swresample-vgmstream-4.dll", "reason": "Shared DLL selected from the pinned vgmstream runtime." },
     {
       "source": "icons",
       "path": "NOTICE.md",
@@ -249,10 +253,19 @@
       "id": "vgmstream",
       "owner": "packed-media",
       "kind": "optional-runtime-pack",
-      "declared_loading_policy": "explicit packed-media decode request",
+      "declared_loading_policy": "explicit packed-media decode request; the FFmpeg DLLs are also shared with audio import",
       "max_bytes": 13631488,
       "machine": "x86",
       "max_image_bytes": 18874368
+    },
+    {
+      "id": "audio-import",
+      "owner": "audio-import",
+      "kind": "optional-runtime-pack",
+      "declared_loading_policy": "child process for M4A or Opus import",
+      "max_bytes": 262144,
+      "max_image_bytes": 524288,
+      "machine": "x86"
     },
     {
       "id": "vc-runtime",
@@ -572,6 +585,13 @@
       "destination": "SingleEditorCLI.exe",
       "physical_kinds": ["executable"],
       "group": "cli"
+    },
+    {
+      "source": "candidate",
+      "path": "VGM/vgmstream-win/SEAudioDecode.exe",
+      "destination": "VGM/vgmstream-win/SEAudioDecode.exe",
+      "physical_kinds": ["executable"],
+      "group": "audio-import"
     },
     {
       "source": "candidate",

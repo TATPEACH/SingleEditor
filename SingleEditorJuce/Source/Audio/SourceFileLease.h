@@ -22,6 +22,7 @@ struct SourceFileWitness final
     juce::String readerFormat;
     double sampleRate = 0;
     int channels = 0, bitsPerSample = 0;
+    bool isFloat32 = false;
     int64_t frames = 0;
     bool sameFileVersion(const SourceFileWitness& other) const noexcept
     {

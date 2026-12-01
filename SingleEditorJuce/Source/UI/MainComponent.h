@@ -228,7 +228,7 @@ private:
 
     static bool isSupportedAudioPath(const juce::String& path);
     static juce::String formatTimecode(double seconds);
-    static juce::String formatAudioDetails(const AudioEngine::LoadedFileInfo& info);
+    static juce::String formatAudioDetails(const SingleTrackDocument::FileInfo& info);
     static juce::String formatBnkDetails(const BnkDocument::BankInfo& info);
     static juce::String formatPlaybackState(AudioEngine::PlaybackState state);
     static juce::String formatSelectionRange(const std::optional<juce::Range<double>>& selection);

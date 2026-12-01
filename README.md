@@ -41,7 +41,11 @@
 | 游戏音频 | 通过可选 vgmstream 运行库读取 WEM、BNK 媒体；事件与项目关联能力受支持范围限制 |
 | 批量处理 | 独立 CLI 的分析、单文件处理、批处理与诊断入口 |
 
-普通音频主要支持 **WAV、AIFF、FLAC、Ogg Vorbis、MP3**。格式能力也取决于实际编码和文件内容。完整入口、参数和操作范围见 [操作手册](MANUAL.md)。
+当前开发版可以直接打开 **WAV、AIFF、FLAC、Ogg Vorbis、MP3**，并新增 **M4A（AAC、Apple Lossless）、Ogg Opus（.opus）和 AIFF-C** 导入。后三种可以编辑并另存为 WAV、FLAC 等格式。
+
+打开 **32-bit float 录音**时，波形标题栏会显示文件峰值。超过 0 dBFS 的波峰以暖色标出，上下拖动徽标即可试听调整后的电平，满意后点 **Apply**。操作和各格式的保存范围见 [操作手册](MANUAL.md)。
+
+M4A 和 Opus 按需启动音频导入程序，与游戏音频解码器共享随包的 FFmpeg 运行库。打开普通 WAV 时无需启动该程序。
 
 ## v0.1.1 的新外观
 

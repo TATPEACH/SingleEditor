@@ -478,8 +478,7 @@ juce::String WorkspaceSessionSupport::makeRetainedAudioKey(const juce::File& fil
 
 bool WorkspaceSessionSupport::isRetainablePlaylistAudioFile(const juce::File& file) noexcept
 {
-    const auto lower = file.getFileExtension().toLowerCase();
-    return lower == ".wav" || lower == ".flac" || lower == ".aiff" || lower == ".aif" || lower == ".ogg" || lower == ".mp3";
+    return file.hasFileExtension("wav;flac;aiff;aif;aifc;ogg;mp3;m4a;opus");
 }
 
 juce::String WorkspaceSessionSupport::makeBnkProjectMappingKey(const juce::File& bankFile)

@@ -2,10 +2,12 @@
 #include "UI/Commands/NativeFocusTrace.h"
 #include "UI/Components/WaveformLaneControls.h"
 #include "UI/Components/WaveformPlotGeometry.h"
+#include "UI/Components/FloatPeakControl.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include "UI/LookAndFeel/ModernAppleLookAndFeel.h"
 #include "UI/LookAndFeel/ModernWaveformPainter.h"
@@ -352,6 +354,12 @@ void WaveformViewComponent::resized()
         header.removeFromRight(6);
         waveformTitle.setBounds(header.removeFromLeft(juce::jmin(header.getWidth(), getWidth() < 500 ? 44 : 76)));
         waveformTitle.setText(getWidth() < 500 ? "Wave" : "Waveform", juce::dontSendNotification);
+        if (floatPeak)
+        {
+            const auto width = juce::jmin(header.getWidth(), header.getWidth() >= 220 ? 148 : 87);
+            floatPeak->setBounds(header.removeFromLeft(width).reduced(0, 3));
+            header.removeFromLeft(7);
+        }
         selectionSummary.setBounds(header);
         selectionSummary.setVisible(header.getWidth() >= 80);
         for (auto* button : { &waveformTab, &spectralTab, &stackedViewButton, &mixedViewButton })
@@ -383,6 +391,12 @@ void WaveformViewComponent::resized()
     header.removeFromRight(72);
     auto left = header.removeFromLeft(260);
     auto right = header.removeFromRight(234);
+    if (floatPeak)
+    {
+        const int width = juce::jmin(112, header.getWidth());
+        if (width >= 48) floatPeak->setBounds(header.removeFromLeft(width).reduced(0, 3));
+        else floatPeak->setBounds(getLocalBounds().reduced(6).removeFromTop(21).removeFromLeft(65));
+    }
 
     constexpr auto iconTabWidth = 46;
     waveformTab.setBounds(left.removeFromLeft(iconTabWidth));
@@ -715,12 +729,20 @@ void WaveformViewComponent::setDisplayMode(DisplayMode mode)
 void WaveformViewComponent::setSelectionPreviewGain(float linearGain) noexcept
 {
     previewSelectionGainLinear = linearGain;
+    if (floatPeak)
+    {
+        const bool whole = selectionRange && selectionRange->getStart() == 0.0
+            && selectionRange->getEnd() >= waveformModel.getLengthInSeconds() && selectedSourceChannels.empty();
+        floatPeak->setValue(whole ? juce::Decibels::gainToDecibels(linearGain) : 0.0, juce::dontSendNotification);
+        floatPeak->repaint();
+    }
     repaintAndNotify(getPlotBounds().toNearestInt());
 }
 
 void WaveformViewComponent::clearSelectionPreviewGain() noexcept
 {
     previewSelectionGainLinear = 1.0f;
+    if (floatPeak) floatPeak->setValue(0.0, juce::dontSendNotification);
     repaintAndNotify(getPlotBounds().toNearestInt());
 }
 
@@ -976,6 +998,55 @@ void WaveformViewComponent::refreshOverview()
     const auto duration = waveformModel.getLengthInSeconds();
     overview->setState(waveformModel.getPeakCache(), state != nullptr ? state->audioRevision : -1,
                         duration, getVisibleTimeRange(duration), engine.getCurrentPositionSeconds());
+}
+
+void WaveformViewComponent::refreshFloatPeak()
+{
+    const auto state = waveformModel.getState();
+    if (!floatPeak && (!state || state->info.bitsPerSample != 32))
+        return;
+    const auto info = document.getFileInfo();
+    if (!state || !info.isFloat32Source || !hasEditableAudioState(state))
+    {
+        if (floatPeak) { floatPeak.reset(); resized(); }
+        floatPeakFile = {};
+        floatPeakHeadroom = 1.0f;
+        return;
+    }
+    if (floatPeakFile != info.file)
+    {
+        floatPeakFile = info.file;
+        floatPeakHeadroom = 1.0f;
+    }
+    if (!floatPeak)
+    {
+        floatPeak = std::make_unique<FloatPeakControl>();
+        addAndMakeVisible(*floatPeak);
+        floatPeak->onValueChange = [this]
+        {
+            if (onFilePeakTrim) onFilePeakTrim(floatPeak->getValue());
+        };
+        resized();
+    }
+    std::optional<float> magnitude;
+    const auto cache = waveformModel.getPeakCache();
+    if (cache && cache->audioRevision == state->audioRevision && !cache->isPreview)
+    {
+        const auto& bins = cache->lodLevels.empty() ? cache->mixedBins : cache->lodLevels.back().mixedBins;
+        if (!bins.empty())
+        {
+            float peak = 0.0f;
+            for (const auto& bin : bins)
+                peak = juce::jmax(peak, std::abs(bin.minValue), std::abs(bin.maxValue));
+            if (std::isfinite(peak))
+            {
+                magnitude = peak;
+                if (peak > 1.0f) floatPeakHeadroom = std::max(floatPeakHeadroom, peak * 1.05f);
+            }
+        }
+    }
+    floatPeak->setSamplePeak(magnitude);
+    floatPeak->setEnabled(magnitude.has_value());
 }
 
 juce::Rectangle<float> WaveformViewComponent::getInteractiveBounds() const
@@ -1315,6 +1386,16 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
             g.setColour(colour);
         }
 
+        const auto displayZoom = verticalZoom / floatPeakHeadroom;
+        const auto upperReference = WaveformPlotGeometry::sampleToY(1.0f, laneBounds, displayZoom);
+        const auto lowerReference = WaveformPlotGeometry::sampleToY(-1.0f, laneBounds, displayZoom);
+        if (floatPeak && floatPeakHeadroom > 1.0f)
+        {
+            juce::Graphics::ScopedSaveState reference(g);
+            g.setColour(RendererVisualStyle::secondaryText().withAlpha(0.30f));
+            g.drawHorizontalLine(juce::roundToInt(upperReference), laneBounds.getX(), laneBounds.getRight());
+            g.drawHorizontalLine(juce::roundToInt(lowerReference), laneBounds.getX(), laneBounds.getRight());
+        }
         for (int x = 0; x < widthPixels; ++x)
         {
             const auto sliceStart = visibleRange.getStart() + (visibleRange.getLength() * static_cast<double>(x) / widthPixels);
@@ -1324,8 +1405,8 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
                                              static_cast<int>(bins.size()),
                                              static_cast<int>(std::ceil(((sliceEnd - binTimeStart) / binTimeLength) * bins.size())));
 
-            float minValue = 1.0f;
-            float maxValue = -1.0f;
+            float minValue = std::numeric_limits<float>::max();
+            float maxValue = std::numeric_limits<float>::lowest();
             auto sawLoadedPeak = false;
             for (int binIndex = binStart; binIndex < binEnd; ++binIndex)
             {
@@ -1348,9 +1429,16 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
                 continue;
 
             const auto lineX = laneBounds.getX() + x;
-            const auto top = WaveformPlotGeometry::sampleToY(modern ? maxValue : juce::jlimit(-1.0f, 1.0f, maxValue), laneBounds, verticalZoom);
-            const auto bottom = WaveformPlotGeometry::sampleToY(modern ? minValue : juce::jlimit(-1.0f, 1.0f, minValue), laneBounds, verticalZoom);
+            const auto top = WaveformPlotGeometry::sampleToY(modern || floatPeak ? maxValue : juce::jlimit(-1.0f, 1.0f, maxValue), laneBounds, displayZoom);
+            const auto bottom = WaveformPlotGeometry::sampleToY(modern || floatPeak ? minValue : juce::jlimit(-1.0f, 1.0f, minValue), laneBounds, displayZoom);
             g.drawVerticalLine(static_cast<int>(lineX), top, bottom);
+            if (floatPeak && (maxValue > 1.0f || minValue < -1.0f))
+            {
+                juce::Graphics::ScopedSaveState cap(g);
+                g.setColour(RendererVisualStyle::accentOrange());
+                if (maxValue > 1.0f) g.drawVerticalLine(static_cast<int>(lineX), top, std::min(bottom, upperReference + 1.0f));
+                if (minValue < -1.0f) g.drawVerticalLine(static_cast<int>(lineX), std::max(top, lowerReference - 1.0f), bottom);
+            }
         }
 
         if (showAmplitudeScale)
@@ -1359,7 +1447,7 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
             if (g.clipRegionIntersects(axis.toNearestInt()))
             {
                 g.setFont(ModernTypography::font(10.0f));
-                for (const auto& tick : WaveformPlotGeometry::amplitudeTicks(laneBounds, verticalZoom))
+                for (const auto& tick : WaveformPlotGeometry::amplitudeTicks(laneBounds, displayZoom))
                 {
                     g.setColour(ModernAppleLookAndFeel::borderColour().withAlpha(0.68f));
                     g.drawLine(laneBounds.getRight(), tick.y, laneBounds.getRight() + 3, tick.y, 1);
@@ -1975,6 +2063,7 @@ void WaveformViewComponent::notifyWaveformPresentationIfNeeded() noexcept
 
 void WaveformViewComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 {
+    refreshFloatPeak();
     if (const auto peakCache = waveformModel.getPeakCache(); peakCache != nullptr)
     {
         if (peakCache->isPreview

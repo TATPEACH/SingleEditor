@@ -526,7 +526,7 @@ public:
             // This is classification only, after the ordinary reader failed.
             // No bank table/sidecar parse or admission runs in this old job.
             bool bankSignature = false;
-            if (!shouldExit() && !optionalOperation && !WindowsMediaAudioService::isSupportedVideoExtension(file.getFileExtension()))
+            if (!shouldExit() && !optionalOperation && !WindowsMediaAudioService::needsDecodedAudio(file))
             {
                 juce::FileInputStream signature(file);
                 char bytes[4] {};
@@ -1676,6 +1676,20 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
     waveformView.onSelectionChanged = [this](std::optional<juce::Range<double>> newSelection)
     {
         handleSelectionChanged(std::move(newSelection));
+    };
+    waveformView.onFilePeakTrim = [this](double gainDb)
+    {
+        if (loadInProgress || referenceAudioSuiteApplyInFlight || parametricEqApplyInFlight
+            || truePeakLimiterApplyInFlight || !document.getFileInfo().isFloat32Source) return;
+        const auto duration = waveformModel.getLengthInSeconds();
+        if (!currentSelection || *currentSelection != juce::Range<double>(0.0, duration) || !selectedSourceChannels.empty())
+        {
+            waveformView.onWholeFileSelectionGesture();
+            waveformView.selectWholeFile();
+        }
+        selectionPopupDismissed = false;
+        selectionGainSlider.setValue(gainDb, juce::sendNotificationSync);
+        updateSelectionPopup();
     };
     waveformView.onSourceChannelSelectionGesture = [this](int sourceChannel,
                                                            bool extendSelection)
@@ -5650,7 +5664,7 @@ juce::String MainComponent::formatTimecode(double seconds)
     return juce::String::formatted("%02d:%02d:%02d:%02d", hours, minutes, secs, frames);
 }
 
-juce::String MainComponent::formatAudioDetails(const AudioEngine::LoadedFileInfo& info)
+juce::String MainComponent::formatAudioDetails(const SingleTrackDocument::FileInfo& info)
 {
     if (!info.isValid())
         return "Native formats only at startup";
@@ -5659,7 +5673,9 @@ juce::String MainComponent::formatAudioDetails(const AudioEngine::LoadedFileInfo
     auto channels = info.numChannels == 1 ? juce::String("Mono")
                   : info.numChannels == 2 ? juce::String("Stereo")
                   : juce::String(info.numChannels) + " ch";
-    return rate + " / " + channels + " / " + juce::String(info.bitsPerSample) + "-bit";
+    const auto depth = WindowsMediaAudioService::isImportedAudio(info.file) ? juce::String("Float decode")
+                     : juce::String(info.bitsPerSample) + (info.isFloat32Source ? "-bit float" : "-bit");
+    return rate + " / " + channels + " / " + depth;
 }
 
 juce::String MainComponent::formatBnkDetails(const BnkDocument::BankInfo& info)
@@ -6229,7 +6245,7 @@ void MainComponent::loadPlaylistIndex(int index)
         beginPackedAudioLoad(entry->file);
         return;
     }
-    if (!entry->recovered && WindowsMediaAudioService::isSupportedVideoExtension(entry->file.getFileExtension()))
+    if (!entry->recovered && WindowsMediaAudioService::needsDecodedAudio(entry->file))
     {
         if (finishReusedAudioLoad(entry->file, autoPlayButton.getToggleState())) return;
         beginVideoAudioLoad(entry->file);
@@ -7204,9 +7220,11 @@ void MainComponent::beginVideoAudioLoad(const juce::File& file, media::OptionalM
     pendingAutoPlayOnLoad = intent == media::OptionalMediaFailureState::Intent::initial && autoPlayButton.getToggleState();
     pendingAutoPlayFile = pendingAutoPlayOnLoad ? file : juce::File();
     refreshUiState();
-    auto* progress = new juce::AlertWindow("Preparing video audio", "The current audio and its history are kept until this video is ready.",
+    const bool audioImport = WindowsMediaAudioService::isImportedAudio(file);
+    auto* progress = new juce::AlertWindow(audioImport ? "Opening audio" : "Preparing video audio",
+        audioImport ? file.getFileName() : "The current audio and its history are kept until this video is ready.",
         juce::MessageBoxIconType::NoIcon, this);
-    progress->addButton("Cancel video audio", 1, juce::KeyPress(juce::KeyPress::escapeKey));
+    progress->addButton(audioImport ? "Cancel" : "Cancel video audio", 1, juce::KeyPress(juce::KeyPress::escapeKey));
     videoProgressWindow = progress;
     progress->enterModalState(true, juce::ModalCallbackFunction::create([operation](int choice)
         { if (choice == 1) operation->requestCancel(); }), true);
@@ -7226,11 +7244,13 @@ void MainComponent::showVideoAudioFailure(const juce::File& file, const media::O
             case S::Reason::deadline: reason = "The decoder exceeded its time budget."; break;
             case S::Reason::outputQuota: reason = "The decoded output exceeded its size budget."; break;
             case S::Reason::memoryQuota: reason = "The decoder exceeded its memory budget."; break;
-            case S::Reason::missingDependency: reason = "FFmpeg is unavailable. Install or select a supported local runtime before retrying."; break;
-            case S::Reason::decoderExit: reason = "The video decoder exited unsuccessfully (code " + juce::String(report.failure->exitCode) + ")."; break;
+            case S::Reason::missingDependency: reason = WindowsMediaAudioService::isImportedAudio(file)
+                ? "The audio decoder is unavailable. Restore the VGM runtime from the Single Editor package."
+                : "FFmpeg is unavailable. Install or select a supported local runtime before retrying."; break;
+            case S::Reason::decoderExit: reason = "The audio decoder could not read this file (code " + juce::String(report.failure->exitCode) + ")."; break;
             case S::Reason::cacheInvalid: reason = "The decoded audio or cache could not be validated."; break;
             case S::Reason::containment: reason = "Decoder containment or process cleanup could not be confirmed."; break;
-            default: reason = "The video source or decoder could not be accessed."; break;
+            default: reason = "The source or decoder could not be accessed."; break;
         }
     }
     if (view.circuitOpen) reason += "\nTwo matching failures have disabled this policy for this application session.";
@@ -7238,7 +7258,8 @@ void MainComponent::showVideoAudioFailure(const juce::File& file, const media::O
     reason += "\nCurrent audio and its complete Undo/Redo history were kept. No automatic retry will run.";
     if (view.expansionAvailable)
         reason += "\nExpanded Budget permits up to 10 minutes, 4 GiB decoder memory and 4 GiB output; it may use more time and disk space.";
-    auto* alert = new juce::AlertWindow("Video audio unavailable", reason, juce::MessageBoxIconType::WarningIcon, this);
+    auto* alert = new juce::AlertWindow(WindowsMediaAudioService::isImportedAudio(file)
+        ? "Audio import unavailable" : "Video audio unavailable", reason, juce::MessageBoxIconType::WarningIcon, this);
     if (view.retryAvailable && report.key) alert->addButton("Retry once", 1);
     if (view.expansionAvailable && report.key) alert->addButton("Retry with Expanded Budget", 2);
     alert->addButton("Export diagnostics...", 3);
@@ -7270,7 +7291,7 @@ void MainComponent::beginAsyncLoad(const juce::File& file,
     if (file.hasFileExtension("wem")
         && VgmstreamDecodeService::chooseWemOpenStrategy(file).kind == VgmstreamDecodeService::WemOpenStrategy::Kind::decodedFallback)
     { beginPackedAudioLoad(file); return; }
-    if (WindowsMediaAudioService::isSupportedVideoExtension(file.getFileExtension()))
+    if (WindowsMediaAudioService::needsDecodedAudio(file))
     { beginVideoAudioLoad(file); return; }
     if (!file.existsAsFile())
     {
@@ -7794,7 +7815,8 @@ void MainComponent::chooseSaveEncodingOptions(
 {
     auto options = getStoredSaveEncodingOptions();
     const auto extension = targetFile.getFileExtension().toLowerCase();
-    if (extension != ".mp3" && extension != ".ogg" && extension != ".flac")
+    const bool aiff = targetFile.hasFileExtension("aif;aiff");
+    if (extension != ".mp3" && extension != ".ogg" && extension != ".flac" && !aiff)
     {
         completion(options);
         return;
@@ -7803,6 +7825,10 @@ void MainComponent::chooseSaveEncodingOptions(
     juce::StringArray choices;
     juce::String fieldName;
     auto selectedIndex = 0;
+    const auto sourceInfo = document.getFileInfo();
+    const auto sourceBits = sourceInfo.bitsPerSample;
+    const juce::Array<int> depths = aiff ? juce::Array<int>{ 8, 16, 24 } : juce::Array<int>{ 16, 24 };
+    const int defaultBits = depths.contains(sourceBits) ? sourceBits : 24;
     if (extension == ".mp3")
     {
         const std::array bitrates { 96, 128, 160, 192, 256, 320 };
@@ -7821,6 +7847,12 @@ void MainComponent::chooseSaveEncodingOptions(
         selectedIndex = options.oggQualityIndex;
         fieldName = "Ogg Vorbis quality";
     }
+    else if (aiff)
+    {
+        for (auto depth : depths) choices.add(juce::String(depth) + "-bit PCM");
+        fieldName = "AIFF bit depth";
+        selectedIndex = depths.indexOf(defaultBits);
+    }
     else
     {
         for (auto level = 0; level <= 8; ++level)
@@ -7830,13 +7862,14 @@ void MainComponent::chooseSaveEncodingOptions(
     }
 
     encodingOptionsDialog = std::make_unique<SaveEncodingOptionsDialog>(
-        *this, fieldName, choices, selectedIndex);
+        *this, fieldName, choices, selectedIndex, extension == ".flac" ? depths : juce::Array<int>{}, defaultBits,
+        sourceInfo.isFloat32Source && (aiff || extension == ".flac"));
 
     auto safeThis = juce::Component::SafePointer<MainComponent>(this);
     encodingOptionsDialog->enterModalState(
         true,
         juce::ModalCallbackFunction::create(
-            [safeThis, extension, options, completion = std::move(completion)](int result) mutable
+            [safeThis, extension, aiff, options, completion = std::move(completion)](int result) mutable
             {
                 if (safeThis == nullptr)
                     return;
@@ -7860,9 +7893,12 @@ void MainComponent::chooseSaveEncodingOptions(
                 {
                     options.oggQualityIndex = choice->getSelectedItemIndex();
                 }
+                else if (aiff)
+                    options.pcmBitDepth = choice->getText().getIntValue();
                 else
                 {
                     options.flacCompressionLevel = choice->getSelectedItemIndex();
+                    options.pcmBitDepth = safeThis->encodingOptionsDialog->getBitDepth();
                 }
 
                 if (auto* settings = safeThis->appProperties.getUserSettings())
@@ -7982,6 +8018,7 @@ void MainComponent::beginSaveToTarget(const juce::File& targetFile,
                 if (intent == SingleTrackDocument::SaveIntent::saveAs)
                 {
                     safeThis->playlistModel.replaceCurrentFile(saveResult.targetFile);
+                    safeThis->waveformView.refreshFloatPeak();
                     safeThis->workspaceSession.retainCurrentAudioDocumentIfNeeded();
                     safeThis->workspaceSession.rememberOpenedFiles({ saveResult.targetFile });
                     safeThis->requestSessionSettingsPersist();
@@ -8255,7 +8292,7 @@ void MainComponent::refreshUiState()
         return;
     }
 
-    const auto info = audioEngine.getLoadedFileInfo();
+    const auto info = document.getFileInfo();
     const auto fileName = info.isValid() ? info.file.getFileName()
         : failedLoadFileName.isNotEmpty() ? "Failed to load " + failedLoadFileName : "No file loaded";
     filePillLabel.setText((document.hasUnsavedChanges() ? "* " : "") + fileName, juce::dontSendNotification);
@@ -9316,10 +9353,13 @@ void MainComponent::updateReferenceAudioSuitePreview()
 
     const auto linearGain = juce::Decibels::decibelsToGain(
         static_cast<float>(selectionGainSlider.getValue()));
-    const auto analyzed = processor->analyze(document.getState(),
+    const auto source = document.getState();
+    const bool wholeFloat = source && document.getFileInfo().isFloat32Source
+        && currentSelection->getStart() == 0.0 && currentSelection->getEnd() >= source->info.durationSeconds;
+    const auto analyzed = processor->analyze(source,
                                              activeDocumentGeneration.value,
                                              buildAudioSuiteSelectionRequest(),
-                                             linearGain);
+                                             linearGain, wholeFloat ? source->info.durationSeconds + 1.0 : 30.0);
     if (!analyzed.succeeded())
     {
         clearReferenceAudioSuitePreview(true);

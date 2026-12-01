@@ -52,7 +52,7 @@ SourceFileWitness& SourceFileWitness::operator=(const SourceFileWitness& other)
     file = other.file; volumeId = other.volumeId; fileId = other.fileId;
     sizeBytes = other.sizeBytes; modifiedTicks = other.modifiedTicks; changedTicks = other.changedTicks;
     readerFormat = other.readerFormat; sampleRate = other.sampleRate; channels = other.channels;
-    bitsPerSample = other.bitsPerSample; frames = other.frames;
+    bitsPerSample = other.bitsPerSample; frames = other.frames; isFloat32 = other.isFloat32;
     retained.store(other.retainedInput(), std::memory_order_release);
     return *this;
 }

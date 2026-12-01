@@ -26,7 +26,8 @@ public:
         fileName = info.file.getFileName();
         hasSource = fileName.isNotEmpty() && info.numSamples > 0;
         values = { info.formatName, juce::String(info.sampleRate / 1000.0, 1) + " kHz",
-                   info.bitsPerSample > 0 ? juce::String(info.bitsPerSample) + " bit" : juce::String("Unknown"),
+                   info.isFloat32Source ? juce::String("32-bit float") : info.file.hasFileExtension("m4a;opus")
+                       ? juce::String("Decoded float") : info.bitsPerSample > 0 ? juce::String(info.bitsPerSample) + " bit" : juce::String("Unknown"),
                    juce::String(info.numChannels), durationText(info.durationSeconds), juce::String(info.numSamples) };
         setTitle(hasSource ? fileName : "File information");
         setDescription(hasSource ? info.file.getFullPathName() + "; " + values.joinIntoString("; ") : "Open an audio file to view its information.");

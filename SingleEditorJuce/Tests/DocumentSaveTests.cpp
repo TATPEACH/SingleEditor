@@ -1,4 +1,5 @@
 #include "Audio/AudioEngine.h"
+#include "AudioSuite/AudioSuiteReferenceProcessor.h"
 #include "Audio/AmbisonicMonitorDecoder.h"
 #include "Audio/AmbisonicSpeakerGeometry.h"
 #include "Audio/ChannelRouter.h"
@@ -1291,6 +1292,107 @@ void runExternalSourceIdentityConflictTest()
     testRoot.deleteRecursively();
 }
 
+void checkAudioImport(const juce::File& source, const juce::File& reference)
+{
+    SingleTrackDocument document;
+    require(document.loadFile(source), "opens the encoded source through document preparation");
+    const auto info = document.getFileInfo();
+    auto expected = SingleTrackDocument::createReaderForFile(reference);
+    require(expected && info.numSamples == expected->lengthInSamples && info.sampleRate == expected->sampleRate
+            && info.numChannels == static_cast<int>(expected->numChannels), "retains the reference timeline and channels");
+    require(!info.isFloat32Source && !document.canSaveOverSourceFile(), "retains the import-only source identity");
+    const auto actualFile = source.getParentDirectory().getNonexistentChildFile(
+        source.getFileNameWithoutExtension() + "-test-export", ".wav", false);
+    const auto snapshot = document.createSaveSnapshot(actualFile, SingleTrackDocument::SaveIntent::exportCopy);
+    const auto written = SingleTrackDocument::writeSaveSnapshot(snapshot);
+    if (!written.succeeded) std::cerr << written.errorMessage << "\n";
+    require(written.succeeded, "exports the decoded source through the document writer");
+    juce::ScopeGuard clean([&] { actualFile.deleteFile(); });
+    auto actual = SingleTrackDocument::createReaderForFile(actualFile);
+    require(actual && actual->lengthInSamples == info.numSamples && info.numSamples <= 48000, "reopens the short exported fixture");
+    const auto length = static_cast<int>(info.numSamples);
+    juce::AudioBuffer<float> a(info.numChannels, length), b(info.numChannels, length);
+    require(actual->read(&a, 0, length, 0, true, true) && expected->read(&b, 0, length, 0, true, true), "reads both waveforms");
+    float difference = 0.0f;
+    for (int ch = 0; ch < info.numChannels; ++ch)
+        for (int i = 0; i < length; ++i)
+            difference = std::max(difference, std::abs(a.getSample(ch, i) - b.getSample(ch, i)));
+    const auto tolerance = source.hasFileExtension("opus") ? 0.0005f
+                         : source.getFileNameWithoutExtension() == "aac" ? 0.00001f : 0.0f;
+    require(difference <= tolerance, "matches the reference at every frame, including both ends");
+    std::cout << source.getFileName() << ": " << length << " frames, max sample difference " << difference << "\n";
+}
+
+void runFloatRecordingWorkflowTest()
+{
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("se-float-headroom", {}, false);
+    require(root.createDirectory().wasOk(), "creates floating-point fixture directory");
+    juce::ScopeGuard clean([&] { root.deleteRecursively(); });
+    const auto source = root.getChildFile("hot.wav");
+    juce::AudioBuffer<float> samples(1, 400);
+    for (int i = 0; i < 400; ++i) samples.setSample(0, i, i % 2 == 0 ? 2.0f : -1.5f);
+    juce::WavAudioFormat wav;
+    auto options = juce::AudioFormatWriterOptions().withSampleRate(48000).withNumChannels(1).withBitsPerSample(32);
+    auto write = [&](const juce::File& target, auto format)
+    {
+        std::unique_ptr<juce::OutputStream> out(target.createOutputStream());
+        auto writer = wav.createWriterFor(out, options.withSampleFormat(format));
+        require(writer && writer->writeFromAudioSampleBuffer(samples, 0, 400), "writes typed WAV fixture");
+    };
+    using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
+    write(source, SampleFormat::floatingPoint);
+    const auto fixed = root.getChildFile("integer.wav");
+    write(fixed, SampleFormat::integral);
+    require(!SingleTrackDocument::probeFileInfo(fixed).isFloat32Source, "32-bit integer recording has no float badge");
+    SingleTrackDocument integerDocument;
+    const auto integerCopy = root.getChildFile("integer-copy.wav");
+    require(integerDocument.loadFile(fixed), "opens the integral WAV");
+    const auto fixedCopy = SingleTrackDocument::writeSaveSnapshot(integerDocument.createSaveSnapshot(
+        integerCopy, SingleTrackDocument::SaveIntent::exportCopy));
+    if (!fixedCopy.succeeded) std::cerr << fixedCopy.errorMessage << "\n";
+    require(fixedCopy.succeeded, "exports the integral WAV");
+    require(!SingleTrackDocument::probeFileInfo(integerCopy).isFloat32Source, "32-bit PCM export stays integral");
+
+    SingleTrackDocument document;
+    require(document.loadFile(source) && document.getFileInfo().isFloat32Source, "detects true 32-bit float WAV");
+    auto gain = AudioSuiteReferenceProcessor::describe().create();
+    const auto plan = gain->analyze(document.getState(), 1, {}, 0.25f);
+    require(plan.succeeded() && gain->apply(document, plan.plan, 1).succeeded(), "applies uniform whole-file trim");
+    const auto output = root.getChildFile("trimmed.wav");
+    require(document.saveToFile(output), "writes trimmed recording");
+    auto reader = SingleTrackDocument::createReaderForFile(output);
+    require(reader && reader->usesFloatingPointData && reader->bitsPerSample == 32 && reader->lengthInSamples == 400,
+            "preserves float WAV representation and length");
+    juce::AudioBuffer<float> result(1, 400);
+    require(reader->read(&result, 0, 400, 0, true, false), "reads the rendered samples");
+    for (int i = 0; i < 400; ++i)
+        require(result.getSample(0, i) == samples.getSample(0, i) * 0.25f, "recovers over-range peaks including both file edges");
+    for (const auto* ext : { ".aiff", ".flac" })
+    {
+        SingleTrackDocument::SaveEncodingOptions encoding;
+        encoding.pcmBitDepth = 24;
+        const auto file = root.getChildFile(juce::String("derivative") + ext);
+        const auto snapshot = document.createSaveSnapshot(file, SingleTrackDocument::SaveIntent::exportCopy, encoding);
+        require(SingleTrackDocument::writeSaveSnapshot(snapshot).succeeded, "exports float source to explicit integer depth");
+        require(SingleTrackDocument::probeFileInfo(file).bitsPerSample == 24, "exports 24-bit PCM");
+    }
+    require(document.undo(), "one undo restores the hot recording");
+    require(document.saveToFile(root.getChildFile("undone.wav")), "exports undone recording");
+    reader = SingleTrackDocument::createReaderForFile(root.getChildFile("undone.wav"));
+    require(reader && reader->read(&result, 0, 400, 0, true, false)
+            && result.getSample(0, 0) == 2.0f && result.getSample(0, 399) == -1.5f, "undo preserves original headroom");
+    SingleTrackDocument::SaveEncodingOptions options24;
+    options24.pcmBitDepth = 24;
+    const auto adoptedFile = root.getChildFile("current.flac");
+    const auto saveAs = document.createSaveSnapshot(adoptedFile, SingleTrackDocument::SaveIntent::saveAs, options24);
+    const auto saved = SingleTrackDocument::writeSaveSnapshot(saveAs);
+    require(saved.succeeded && document.markSaveSnapshotCommitted(saveAs, saved), "adopts the FLAC Save As");
+    require(document.getFileInfo().file == adoptedFile && document.getFileInfo().bitsPerSample == 24
+            && !document.getFileInfo().isFloat32Source, "current file properties follow the saved integer file");
+    std::cout << "Float recording: trim, undo, float and integer exports, and Save As properties passed\n";
+}
+
 void runNativeWriteFormatRoundTripTest()
 {
     const auto testRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
@@ -2306,6 +2408,14 @@ void runRecoveryServiceQuotaTests(const juce::File&);
 
 int main(int argc, char* argv[])
 {
+    if (argc == 2 && juce::String(argv[1]) == "--float-recording")
+    { runFloatRecordingWorkflowTest(); return 0; }
+    if (argc == 4 && juce::String(argv[1]) == "--audio-import")
+    {
+        const auto dir = juce::File::getCurrentWorkingDirectory();
+        checkAudioImport(dir.getChildFile(argv[2]), dir.getChildFile(argv[3]));
+        return 0;
+    }
     if (argc == 2 && juce::String(argv[1]) == "--bnk-session-only")
     { runBnkRuntimeSessionTests(); return 0; }
     if (argc == 3 && juce::String(argv[1]) == "--real-bank-characterization")
@@ -2563,6 +2673,7 @@ int main(int argc, char* argv[])
     runComplexCueMetadataRejectsTimelineEditTest();
     runExternalSourceIdentityConflictTest();
     runNativeWriteFormatRoundTripTest();
+    runFloatRecordingWorkflowTest();
     runMp3RejectsImplicitMultichannelDownmixTest();
     runPlaybackAvailabilityStateTest();
     runContiguousPlaybackBoundaryTest();

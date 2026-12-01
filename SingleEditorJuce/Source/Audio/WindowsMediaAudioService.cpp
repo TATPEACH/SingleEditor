@@ -256,10 +256,21 @@ juce::File videoCacheFileFor(const juce::File& source)
     const auto identity = source.getFullPathName() + "|" + juce::String(source.getSize()) + "|"
                         + source.getLastModificationTime().toISO8601(true);
     const auto digest = juce::String::toHexString(identity.hashCode64());
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("SingleEditor")
-        .getChildFile("media_cache")
-        .getChildFile("video-audio-bounded-v1-" + digest + ".wav");
+    const auto configured = juce::SystemStats::getEnvironmentVariable("SINGLE_EDITOR_MEDIA_CACHE_DIR", {});
+    const auto root = juce::File::isAbsolutePath(configured) ? juce::File(configured)
+        : juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("SingleEditor").getChildFile("media_cache");
+    return root.getChildFile((WindowsMediaAudioService::isImportedAudio(source)
+                                  ? "import-f32-v1-" : "video-audio-bounded-v1-") + digest + ".wav");
+}
+
+juce::File findAudioImportWorker()
+{
+    const auto configured = juce::SystemStats::getEnvironmentVariable("SINGLE_EDITOR_AUDIO_IMPORT_PATH", {});
+    if (configured.isNotEmpty())
+        return juce::File::isAbsolutePath(configured) ? juce::File(configured) : juce::File();
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory()
+        .getChildFile("VGM/vgmstream-win/SEAudioDecode.exe");
 }
 
 juce::File findFfmpegExecutable()
@@ -305,6 +316,11 @@ bool WindowsMediaAudioService::isSupportedVideoExtension(const juce::String& ext
 bool WindowsMediaAudioService::isRuntimeLoadedForTests() noexcept
 {
     return mediaRuntimeLoaded.load(std::memory_order_acquire);
+}
+
+bool WindowsMediaAudioService::isImportedAudio(const juce::File& file) noexcept
+{
+    return file.hasFileExtension("m4a;opus");
 }
 
 bool WindowsMediaAudioService::encodeWaveFileToMp3(const juce::File& sourceWaveFile,
@@ -440,7 +456,7 @@ bool WindowsMediaAudioService::encodeWaveFileToMp3(const juce::File& sourceWaveF
 #endif
 }
 
-static juce::File decodeVideoAudioWithFfmpeg(const juce::File& videoFile,
+static juce::File decodeMediaAudio(const juce::File& videoFile,
                                              juce::String& errorMessage,
                                              const media::OptionalMediaOperation::Ptr& operation)
 {
@@ -454,17 +470,20 @@ static juce::File decodeVideoAudioWithFfmpeg(const juce::File& videoFile,
         return {};
     }
 
-    const auto ffmpeg = findFfmpegExecutable();
-    if (operation && !operation->admitVideo(videoFile, ffmpeg))
+    const bool audioImport = WindowsMediaAudioService::isImportedAudio(videoFile);
+    const auto producer = audioImport ? findAudioImportWorker() : findFfmpegExecutable();
+    if (operation && !operation->admitVideo(videoFile, producer))
     { errorMessage = "Video audio was not started: session retry policy declined this request."; return {}; }
-    const auto context = media::DecodedWaveCache::capture(videoFile, ffmpeg,
-        operation ? operation->videoPolicy() : "ffmpeg-pcm16/file-only/job600s-2GiB-4GiB-v1");
+    auto policy = operation ? operation->videoPolicy() : juce::String("ffmpeg-pcm16/file-only/job600s-2GiB-4GiB-v1");
+    if (audioImport) policy += "/source-timeline-f32-v1";
+    const auto context = media::DecodedWaveCache::capture(videoFile, producer, policy);
     if (!context)
     {
         if (operation) operation->noteCacheLookup(media::OptionalMediaOperation::CacheLookup::unavailable,
             media::DecodedWaveCache::LookupReason::contextUnavailable);
-        errorMessage = "FFmpeg is not installed or its source/producer identity is unavailable.";
-        if (operation) operation->fail(ffmpeg.existsAsFile() ? media::OptionalMediaFailureState::Reason::ioFailure
+        errorMessage = audioImport ? "The audio import helper is missing. Restore the VGM runtime from the Single Editor package."
+                                   : "FFmpeg is not installed or its source/producer identity is unavailable.";
+        if (operation) operation->fail(producer.existsAsFile() ? media::OptionalMediaFailureState::Reason::ioFailure
             : media::OptionalMediaFailureState::Reason::missingDependency, media::OptionalMediaFailureState::Stage::admission);
         return {};
     }
@@ -492,21 +511,26 @@ static juce::File decodeVideoAudioWithFfmpeg(const juce::File& videoFile,
     temporaryFile.deleteFile();
 
     const auto ext = videoFile.getFileExtension().toLowerCase();
-    const auto format = (ext == ".mkv" || ext == ".webm") ? "matroska,webm"
-                      : ext == ".avi" ? "avi" : ext == ".wmv" ? "asf"
-                      : "mov,mp4,m4a,3gp,3g2,mj2";
-    juce::StringArray arguments { "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-max_alloc", "268435456", "-threads", "2", "-protocol_whitelist", "file",
-        "-format_whitelist", format, "-probesize", "8388608", "-analyzeduration", "10000000" };
-    if (ext == ".mp4" || ext == ".m4v" || ext == ".mov")
-        arguments.addArray({ "-enable_drefs", "0", "-use_absolute_path", "0" });
-    arguments.addArray({ "-i", videoFile.getFullPathName(), "-map", "0:a:0", "-vn",
-                        "-threads", "2", "-c:a", "pcm_s16le", "-f", "wav", temporaryFile.getFullPathName() });
+    juce::StringArray arguments;
+    if (audioImport)
+        arguments = { ext == ".m4a" ? "m4a" : "opus", videoFile.getFullPathName(), temporaryFile.getFullPathName() };
+    else
+    {
+        const auto format = (ext == ".mkv" || ext == ".webm") ? "matroska,webm"
+                          : ext == ".avi" ? "avi" : ext == ".wmv" ? "asf" : "mov,mp4,m4a,3gp,3g2,mj2";
+        arguments = { "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-max_alloc", "268435456", "-threads", "2", "-protocol_whitelist", "file",
+            "-format_whitelist", format, "-probesize", "8388608", "-analyzeduration", "10000000" };
+        if (ext == ".mp4" || ext == ".m4v" || ext == ".mov")
+            arguments.addArray({ "-enable_drefs", "0", "-use_absolute_path", "0" });
+        arguments.addArray({ "-i", videoFile.getFullPathName(), "-map", "0:a:0", "-vn",
+                             "-threads", "2", "-c:a", "pcm_s16le", "-f", "wav", temporaryFile.getFullPathName() });
+    }
     media::BoundedDecodeProcess::Limits limits;
     limits.wallTimeMs = 600000;
     if (operation) limits = operation->videoLimits();
     const std::atomic<bool> cancel { false };
-    const auto decoded = media::BoundedDecodeProcess::run(ffmpeg, arguments, temporaryFile, limits,
+    const auto decoded = media::BoundedDecodeProcess::run(producer, arguments, temporaryFile, limits,
         operation ? operation->cancelFlag() : cancel
 #if SINGLE_EDITOR_ENABLE_TEST_OBSERVERS
         , {}, operation ? operation->observedResourceId() : 0
@@ -537,7 +561,7 @@ static juce::File decodeVideoAudioWithFfmpeg(const juce::File& videoFile,
     if (!published)
     {
         temporaryFile.deleteFile();
-        errorMessage = "The FFmpeg video audio cache could not be committed.";
+        errorMessage = "The decoded audio cache could not be committed.";
         if (operation) operation->fail(media::OptionalMediaFailureState::Reason::cacheInvalid,
             media::OptionalMediaFailureState::Stage::cache);
         return {};
@@ -556,9 +580,8 @@ juce::File WindowsMediaAudioService::getOrCreateVideoAudioCache(const juce::File
                                                                 juce::String& errorMessage,
                                                                 const media::OptionalMediaOperation::Ptr& operation)
 {
-    // Arbitrary video is always optional and out of process. The in-process
-    // Media Foundation path remains only for encoding a trusted editor WAV.
-    if (const auto cache = decodeVideoAudioWithFfmpeg(videoFile, errorMessage, operation); cache.existsAsFile())
+    // Both decoders run in the bounded child process.
+    if (const auto cache = decodeMediaAudio(videoFile, errorMessage, operation); cache.existsAsFile())
     {
         errorMessage.clear();
         return cache;

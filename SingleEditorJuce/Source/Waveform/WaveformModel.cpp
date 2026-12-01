@@ -372,8 +372,8 @@ void initialisePeakLevelStorage(std::vector<std::vector<WaveformModel::PeakBin>>
         {
             for (auto& peak : lane)
             {
-                peak.minValue = 1.0f;
-                peak.maxValue = -1.0f;
+                peak.minValue = std::numeric_limits<float>::max();
+                peak.maxValue = std::numeric_limits<float>::lowest();
                 peak.startSeconds = 0.0;
                 peak.endSeconds = 0.0;
             }
@@ -385,8 +385,8 @@ void initialisePeakLevelStorage(std::vector<std::vector<WaveformModel::PeakBin>>
     {
         for (auto& peak : mixedBins)
         {
-            peak.minValue = 1.0f;
-            peak.maxValue = -1.0f;
+            peak.minValue = std::numeric_limits<float>::max();
+            peak.maxValue = std::numeric_limits<float>::lowest();
             peak.startSeconds = 0.0;
             peak.endSeconds = 0.0;
         }
@@ -460,8 +460,8 @@ void rebuildMixedBins(std::vector<std::vector<WaveformModel::PeakBin>>& channelB
 
     for (int bin = 0; bin < binCount; ++bin)
     {
-        float minValue = 1.0f;
-        float maxValue = -1.0f;
+        float minValue = std::numeric_limits<float>::max();
+        float maxValue = std::numeric_limits<float>::lowest();
         for (const auto& lane : channelBins)
         {
             const auto& source = lane[static_cast<std::size_t>(bin)];
@@ -1308,8 +1308,8 @@ std::shared_ptr<WaveformModel::PeakCache> buildPeakCacheForState(const SingleTra
                                                              totalSamples,
                                                              static_cast<int64_t>((static_cast<double>(bin + 1) / cache->binCount) * totalSamples));
 
-                float minValue = 1.0f;
-                float maxValue = -1.0f;
+                float minValue = std::numeric_limits<float>::max();
+                float maxValue = std::numeric_limits<float>::lowest();
                 for (auto sample = startSample; sample < endSample; ++sample)
                 {
                     const auto value = data[sample];
@@ -1873,8 +1873,8 @@ juce::Range<float> WaveformModel::getChannelMinMax(int channel, int64_t startSam
     if (state->audioBuffer != nullptr)
     {
         const auto* data = state->audioBuffer->getReadPointer(channel);
-        float minValue = 1.0f;
-        float maxValue = -1.0f;
+        float minValue = std::numeric_limits<float>::max();
+        float maxValue = std::numeric_limits<float>::lowest();
         for (auto i = start; i < end; ++i)
         {
             minValue = juce::jmin(minValue, data[i]);

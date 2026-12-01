@@ -38,6 +38,9 @@ SE 是单实例应用。任意目录的旧 SE 仍运行时，新程序会把打�
 | JUCE8.0.12 | 官方 tag归档，SHA256 `DEC1A8BAEE5AAEC4502B717A421B850E257AB7E9C2EFD03766185EC1957CF102` | 优先显式源码根，否则现有本地缓存，再下载官方归档 |
 | ASIO SDK2.3.4 | 官方2025-10-15归档，SHA256 `D5EBF0C20DD2C5F43771FD0C1418F4B361BF52434EE670097CFA6B3A335E2ECA` | 显式 SDK根或 CMake下载，另检查三个头文件和许可证 |
 | libsamplerate0.2.2 | 官方 tag归档，SHA256 `16E881487F184250DEB4FCB60432D7556AB12CB58CAEA71EF23960AEC6C0405A` | CMake下载并静态构建，构建输出附带上游 BSD声明 |
+| 音频导入用 FFmpeg | vgmstream r2083 源码归档，SHA256 `C0C3477A655FF56F31B44F24A5BE1FCC687A8ABAF36829A4853C789DC14F8D6E` | 使用归档内配套的头文件、导出声明和四个运行时 DLL |
+
+Visual Studio 的 x64 GUI/CLI 构建会同时构建 Win32 小程序 `SEAudioDecode.exe`，输出到程序旁边的 `VGM/vgmstream-win/`。M4A、Opus 和 vgmstream 在此目录共用同一份 FFmpeg DLL。Visual Studio 需安装 x86/x64 C++ 工具。离线构建可在配置主项目时传入 `-DSINGLE_EDITOR_VGMSTREAM_SDK=<解压的 r2083 源码根目录>`，其中应含 `ext_includes` 和 `ext_libs`。运行时和配套源码的来源见 [FFmpeg 构建说明](tools/release/notices/vgmstream-r2083/FFMPEG_BUILDING.md)。
 
 JUCE生成改动保留在当前构建目录：Windows graphics、WASAPI诊断、WAV及 FFT相关 overlays 和编译时间源。共享 JUCE不应被手工修改。依赖来源、许可证和可公开交付范围仍须以开源准备记录为准，构建成功本身不完成这些事项。
 
