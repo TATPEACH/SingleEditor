@@ -53,6 +53,16 @@ public:
     void seekToTime(double seconds);
     void beginPresentationGeneration() noexcept;
     void notifyCoreReady();
+    struct CueFlag
+    {
+        uint32_t id;
+        double time;
+        juce::String name;
+        bool operator==(const CueFlag&) const = default;
+    };
+    void setFileAnnotations(std::vector<CueFlag>, std::optional<uint32_t>, std::optional<juce::Range<double>>);
+    void clearFileAnnotations();
+    std::function<void(uint32_t)> onFileCue;
     void clearSelection();
     void restoreSelection(std::optional<juce::Range<double>>);
     void selectWholeFile();
@@ -90,6 +100,12 @@ private:
     void prepareRequestedSpectrogram(bool retryAfterFailure = false);
     void repaintAndNotify();
     void repaintAndNotify(juce::Rectangle<int> bounds);
+    std::vector<CueFlag> fileCues;
+    std::optional<uint32_t> selectedFileCue;
+    std::optional<juce::Range<double>> fileLoop;
+    bool fileCueGesture = false;
+    void drawFileAnnotations(juce::Graphics&, juce::Rectangle<float> plot, juce::Range<double> visible);
+    juce::Rectangle<float> cueFlagBounds(const CueFlag&, juce::Rectangle<float> plot, juce::Range<double> visible) const;
     void refreshOverview();
     juce::Rectangle<int> getOverviewBounds() const;
     std::optional<juce::Range<double>> getLoadedPreviewTimeRange() const noexcept;

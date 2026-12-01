@@ -16,6 +16,7 @@
 namespace singleeditor
 {
 namespace media { class OptionalMediaOperation; }
+namespace filemeta { struct Source; struct Values; }
 namespace recovery { class RecoveryOwnerLifecycle; }
 class AmbisonicBinauralFilterBank;
 class SingleTrackDocument final
@@ -60,6 +61,7 @@ public:
         juce::File file;
         juce::String formatName;
         juce::StringPairArray metadata;
+        std::shared_ptr<const filemeta::Source> metadataSource;
         double durationSeconds = 0.0;
         double sampleRate = 0.0;
         int numChannels = 0;
@@ -526,6 +528,7 @@ public:
 
     StatePtr getState() const noexcept;
     FileInfo getFileInfo() const;
+    juce::File getDocumentFile() const;
     bool hasAudio() const noexcept;
     bool hasUnsavedChanges() const noexcept;
     double getDurationSeconds() const noexcept;
@@ -554,6 +557,8 @@ public:
     bool moveEnvelopePoint(int index, double timeSeconds, float gain);
     bool removeEnvelopePoint(int index);
 
+    juce::Result openEditableMetadata(std::shared_ptr<const filemeta::Source>&) const;
+    juce::Result editFileMetadata(StatePtr expected, std::shared_ptr<const filemeta::Source>, const filemeta::Values&);
     bool applySelectionGain(const juce::Range<double>& selectionSeconds, float linearGain);
     bool applyFadeIn(const juce::Range<double>& selectionSeconds);
     bool applyFadeOut(const juce::Range<double>& selectionSeconds);

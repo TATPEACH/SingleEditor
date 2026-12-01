@@ -277,6 +277,7 @@ void WaveformViewComponent::paint(juce::Graphics& g)
         }
 
         const auto waveformBounds = waveformContent(plotBounds);
+        if (!fileCues.empty() || fileLoop) drawFileAnnotations(g, waveformBounds, visibleRange);
         const auto position = juce::jlimit(0.0, duration, engine.getCurrentPositionSeconds());
         const auto cursorX = secondsToX(position, waveformBounds, visibleRange);
         const bool modern = usesModernWaveform();
@@ -314,6 +315,65 @@ void WaveformViewComponent::paint(juce::Graphics& g)
     {
         drawEmptyState(g, plotBounds);
     }
+}
+
+void WaveformViewComponent::setFileAnnotations(std::vector<CueFlag> cues, std::optional<uint32_t> selected,
+                                               std::optional<juce::Range<double>> loop)
+{
+    if (fileCues == cues && selectedFileCue == selected && fileLoop == loop) return;
+    fileCues = std::move(cues);
+    selectedFileCue = selected;
+    fileLoop = loop;
+    repaint();
+}
+
+void WaveformViewComponent::clearFileAnnotations()
+{
+    if (!fileCues.empty() || fileLoop || selectedFileCue) setFileAnnotations({}, {}, {});
+}
+
+juce::Rectangle<float> WaveformViewComponent::cueFlagBounds(const CueFlag& cue, juce::Rectangle<float> plot,
+                                                            juce::Range<double> visible) const
+{
+    const float x = secondsToX(cue.time, plot, visible);
+    const auto label = cue.name.isEmpty() ? juce::String("Cue") : cue.name;
+    const auto width = juce::jmin(94.0f, juce::GlyphArrangement::getStringWidth(ModernTypography::font(10.5f), label) + 12);
+    return { juce::jlimit(plot.getX(), juce::jmax(plot.getX(), plot.getRight()-width), x), plot.getY()+2, width, 16 };
+}
+
+void WaveformViewComponent::drawFileAnnotations(juce::Graphics& g, juce::Rectangle<float> plot, juce::Range<double> visible)
+{
+    const juce::Graphics::ScopedSaveState clip(g);
+    g.reduceClipRegion(plot.toNearestInt());
+    const auto accent = ModernAppleLookAndFeel::accentBlue();
+    if (fileLoop && fileLoop->intersects(visible))
+    {
+        const auto range = fileLoop->getIntersectionWith(visible);
+        const auto start = secondsToX(range.getStart(), plot, visible);
+        const auto end = secondsToX(range.getEnd(), plot, visible);
+        g.setColour(accent.withAlpha(0.075f));
+        g.fillRect(juce::Rectangle<float>(start, plot.getY(), end - start, plot.getHeight()));
+        g.setColour(accent);
+        g.drawLine(start, plot.getBottom()-4, end, plot.getBottom()-4, 2);
+        for (const float x : {start, end}) g.drawLine(x, plot.getBottom()-10, x, plot.getBottom()-3, 2);
+    }
+    g.setFont(ModernTypography::font(10.5f));
+    const auto drawCue = [&](const CueFlag& cue, bool selected)
+    {
+        if (cue.time < visible.getStart() || cue.time > visible.getEnd()) return;
+        const auto flag = cueFlagBounds(cue, plot, visible);
+        const auto x = secondsToX(cue.time, plot, visible);
+        g.setColour(accent.withAlpha(selected ? 0.7f : 0.28f));
+        g.drawVerticalLine(juce::roundToInt(x), plot.getY(), plot.getBottom());
+        g.setColour(ModernAppleLookAndFeel::panelBackground());
+        g.fillRoundedRectangle(flag, 3);
+        g.setColour(accent.withAlpha(selected ? 0.95f : 0.16f));
+        g.fillRoundedRectangle(flag, 3);
+        g.setColour(selected ? juce::Colours::white : ModernAppleLookAndFeel::primaryText());
+        g.drawText(cue.name.isEmpty() ? juce::String("Cue") : cue.name, flag.reduced(4,0), juce::Justification::centredLeft);
+    };
+    for (const auto& cue : fileCues) if (cue.id != selectedFileCue) drawCue(cue, false);
+    for (const auto& cue : fileCues) if (cue.id == selectedFileCue) { drawCue(cue, true); break; }
 }
 
 void WaveformViewComponent::setDocumentHeading(const juce::String& name, bool dirty)
@@ -427,6 +487,20 @@ void WaveformViewComponent::resized()
 void WaveformViewComponent::mouseDown(const juce::MouseEvent& event)
 {
     traceNativeFocus("wave.mouseDown", *this);
+    fileCueGesture = false;
+    if (!fileCues.empty() && event.mods.isLeftButtonDown() && onFileCue)
+    {
+        const auto plot = waveformContent(getPlotBounds());
+        const auto range = getVisibleTimeRange(waveformModel.getLengthInSeconds());
+        const CueFlag* hit = nullptr;
+        for (const auto& cue : fileCues)
+            if (cue.time >= range.getStart() && cue.time <= range.getEnd() && cueFlagBounds(cue, plot, range).contains(event.position))
+            {
+                hit = &cue;
+                if (cue.id == selectedFileCue) break;
+            }
+        if (hit) { fileCueGesture = true; onFileCue(hit->id); return; }
+    }
     if (!waveformModel.hasWaveform() || !getInteractiveBounds().contains(event.position))
         return;
 
@@ -503,6 +577,7 @@ void WaveformViewComponent::mouseDown(const juce::MouseEvent& event)
 
 void WaveformViewComponent::mouseDrag(const juce::MouseEvent& event)
 {
+    if (fileCueGesture) return;
     if (panDragActive)
     {
         const auto duration = waveformModel.getLengthInSeconds();
@@ -537,6 +612,7 @@ void WaveformViewComponent::mouseDrag(const juce::MouseEvent& event)
 
 void WaveformViewComponent::mouseUp(const juce::MouseEvent& event)
 {
+    if (fileCueGesture) { fileCueGesture = false; return; }
     if (panDragActive)
     {
         panDragActive = false;

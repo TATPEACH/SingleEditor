@@ -27,6 +27,7 @@ OptionalLifecycleOwner lifecycleOwner(WorkspaceModuleId id) noexcept
         case WorkspaceModuleId::parametricEq: return OptionalLifecycleOwner::parametricEq;
         case WorkspaceModuleId::truePeakLimiter: return OptionalLifecycleOwner::truePeakLimiter;
         case WorkspaceModuleId::playlist: return OptionalLifecycleOwner::workspace;
+        case WorkspaceModuleId::metadataEdit:
         case WorkspaceModuleId::metadata: return OptionalLifecycleOwner::metadata;
         case WorkspaceModuleId::markers: return OptionalLifecycleOwner::markers;
         case WorkspaceModuleId::spatialEnergy: return OptionalLifecycleOwner::spatialEnergy;
@@ -45,6 +46,7 @@ const char* accessibleModuleTitle(WorkspaceModuleId id) noexcept
         case WorkspaceModuleId::spatialEnergy: return "Rendered Output Spatial Energy";
         case WorkspaceModuleId::coreWaveform: return "Audio Waveform";
         case WorkspaceModuleId::playlist: return "Playlist";
+        case WorkspaceModuleId::metadataEdit: return "Metadata Edit";
         case WorkspaceModuleId::metadata: return "Metadata inspector";
         case WorkspaceModuleId::markers: return "Markers";
     }
@@ -62,6 +64,7 @@ const char* accessibleModuleKey(WorkspaceModuleId id) noexcept
         case WorkspaceModuleId::spatialEnergy: return "spatial-energy";
         case WorkspaceModuleId::coreWaveform: return "core-waveform";
         case WorkspaceModuleId::playlist: return "playlist";
+        case WorkspaceModuleId::metadataEdit: return "metadata-edit";
         case WorkspaceModuleId::metadata: return "metadata";
         case WorkspaceModuleId::markers: return "markers";
     }

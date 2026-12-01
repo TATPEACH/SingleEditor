@@ -28,6 +28,7 @@ const char* moduleKey(WorkspaceModuleId id)
         case WorkspaceModuleId::playlist: return "playlist";
         case WorkspaceModuleId::metadata: return "metadata";
         case WorkspaceModuleId::markers: return "markers";
+        case WorkspaceModuleId::metadataEdit: return "metadata-edit";
     }
 
     return "unknown";
@@ -49,6 +50,8 @@ std::optional<WorkspaceModuleId> moduleIdForKey(const std::string& key)
         return WorkspaceModuleId::playlist;
     if (key == "metadata")
         return WorkspaceModuleId::metadata;
+    if (key == "metadata-edit")
+        return WorkspaceModuleId::metadataEdit;
     if (key == "markers")
         return WorkspaceModuleId::markers;
     return std::nullopt;

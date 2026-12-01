@@ -29,6 +29,7 @@
 #include "UI/Components/ModernTransportLayout.h"
 #include "App/WindowsWindowShell.h"
 #include "UI/Components/TimelineMarkersComponent.h"
+#include "UI/Components/MetadataEditComponent.h"
 #include "UI/Workspace/WorkspaceCanvasAuthority.h"
 #include "UI/Workspace/WorkspaceModuleRuntimePolicy.h"
 #include "UI/Workspace/ModernWorkspaceScene.h"
@@ -193,6 +194,10 @@ constexpr std::string_view removePlaylistMag = "workspace.module.playlist.remove
 constexpr std::string_view floatMetadataMag = "workspace.module.metadata.float";
 constexpr std::string_view redockMetadataMag = "workspace.module.metadata.redock";
 constexpr std::string_view removeMetadataMag = "workspace.module.metadata.remove";
+constexpr std::string_view toggleMetadataEdit = "workspace.module.metadata-edit.toggle";
+constexpr std::string_view floatMetadataEdit = "workspace.module.metadata-edit.float";
+constexpr std::string_view redockMetadataEdit = "workspace.module.metadata-edit.redock";
+constexpr std::string_view removeMetadataEdit = "workspace.module.metadata-edit.remove";
 constexpr std::string_view toggleMarkers = "workspace.module.markers.toggle";
 constexpr std::string_view floatMarkers = "workspace.module.markers.float";
 constexpr std::string_view redockMarkers = "workspace.module.markers.redock";
@@ -208,6 +213,9 @@ std::optional<WorkspaceModuleId> sidebarModuleForWindowCommand(std::string_view 
     if (commandId == commandIds::floatMetadataMag || commandId == commandIds::redockMetadataMag
         || commandId == commandIds::removeMetadataMag)
         return WorkspaceModuleId::metadata;
+    if (commandId == commandIds::floatMetadataEdit || commandId == commandIds::redockMetadataEdit
+        || commandId == commandIds::removeMetadataEdit)
+        return WorkspaceModuleId::metadataEdit;
     if (commandId == commandIds::floatMarkers || commandId == commandIds::redockMarkers
         || commandId == commandIds::removeMarkers)
         return WorkspaceModuleId::markers;
@@ -225,6 +233,7 @@ std::string_view removeCommandForModule(WorkspaceModuleId id)
         case WorkspaceModuleId::truePeakLimiter: return commandIds::removeTruePeakLimiter;
         case WorkspaceModuleId::playlist: return commandIds::removePlaylistMag;
         case WorkspaceModuleId::metadata: return commandIds::removeMetadataMag;
+        case WorkspaceModuleId::metadataEdit: return commandIds::removeMetadataEdit;
         case WorkspaceModuleId::markers: return commandIds::removeMarkers;
         case WorkspaceModuleId::coreWaveform: break;
     }
@@ -1249,6 +1258,7 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
         };
         addMag(commandIds::togglePlaylistSidebar, "Playlist");
         addMag(commandIds::toggleMetadataSidebar, "File Information");
+        addMag(commandIds::toggleMetadataEdit, "Metadata Edit");
         addMag(commandIds::toggleMarkers, "Markers");
         addMag(commandIds::toggleOutputMeter, "Output Meter");
         addMag(commandIds::toggleParametricEq, "Parametric EQ");
@@ -2294,7 +2304,7 @@ void MainComponent::abandonActiveLoadTimingProbe(const juce::String& outcome)
 
 void MainComponent::requestCloseApplication()
 {
-    if (closeApplicationPending) return;
+    if (closeApplicationPending || !finishMetadataField()) return;
     if (!cancelOrdinaryAudioLoad(false)) return;
     cancelBnkPreview();
     cancelBnkOpen();
@@ -3230,6 +3240,20 @@ void MainComponent::ensureDeferredWorkspaceControls()
     if (!metadataSidebar)
     {
         metadataSidebar = std::make_unique<MetadataSidebarComponent>(audioEngine, document, bnkDocument);
+        metadataSidebar->onEditMetadata = [this]
+        {
+            if (!workspaceModuleHost) return;
+            const auto id = WorkspaceModuleId::metadataEdit;
+            if (!workspaceModuleHost->isModuleActiveInUserLayout(id))
+                dispatchGuiCommand(commandIds::toggleMetadataEdit, GuiCommandSource::mag, "file-information");
+            else if (workspaceModuleHost->isModuleFloating(id))
+                workspaceModuleHost->focusFloatingModule(id);
+            else
+            {
+                (void) workspaceModuleHost->activateTab(id);
+                refreshTimelineMarkers();
+            }
+        };
         metadataSidebar->setWantsKeyboardFocus(true);
         metadataSidebar->setComponentID("workspace.inspector.metadata");
         metadataSidebar->setTitle("Metadata inspector");
@@ -3472,6 +3496,42 @@ void MainComponent::ensureWorkspaceModuleHost()
                 return panel;
             });
         workspaceModuleHost->setModuleAvailable(WorkspaceModuleId::markers, true);
+        workspaceModuleHost->registerModule(
+            { WorkspaceModuleId::metadataEdit, 7, 1000, 220, { 1, 1 }, { 1, 1 }, { 4, 4 },
+              -1, 1, "metadata-edit", "metadata-edit", 96 * 1024, false, false, false },
+            285, [this]
+            {
+                auto editor = std::make_unique<MetadataEditComponent>(document);
+                editor->onSeek = [this](double time)
+                {
+                    waveformView.clearSelection();
+                    waveformView.seekToTime(time);
+                    refreshTransportReadout();
+                };
+                editor->onSelectRange = [this](juce::Range<double> r)
+                {
+                    waveformView.seekToTime(r.getStart());
+                    waveformView.restoreSelection(r);
+                    selectionPopupDismissed = true;
+                    updateSelectionPopup();
+                    refreshTransportReadout();
+                };
+                editor->onSave = [this] { saveDocument(false); };
+                editor->onOverlay = [this](const auto& cues, double rate, auto selected, auto loop)
+                {
+                    std::vector<WaveformViewComponent::CueFlag> flags;
+                    if (rate > 0)
+                        for (const auto& cue : cues) flags.push_back({ cue.id, cue.frame / rate, cue.name });
+                    waveformView.setFileAnnotations(std::move(flags), selected, loop);
+                };
+                return editor;
+            });
+        waveformView.onFileCue = [this](uint32_t id)
+        {
+            if (auto* editor = dynamic_cast<MetadataEditComponent*>(workspaceModuleHost->getModuleComponent(WorkspaceModuleId::metadataEdit)))
+                editor->selectCue(id);
+        };
+        workspaceModuleHost->setModuleAvailable(WorkspaceModuleId::metadataEdit, true);
     }
     workspaceModuleHost->setModuleVisualSize(WorkspaceModuleId::outputMeter,
                                              ModernNorthStarMagSize::large);
@@ -3695,6 +3755,8 @@ void MainComponent::ensureWorkspaceModuleHost()
         else if (command != WorkspaceFloatingWindowCommand::remove
                  && id == WorkspaceModuleId::markers)
             commandId = commandIds::redockMarkers;
+        else if (command != WorkspaceFloatingWindowCommand::remove && id == WorkspaceModuleId::metadataEdit)
+            commandId = commandIds::redockMetadataEdit;
         if (!commandId.empty())
             dispatchGuiCommand(commandId, GuiCommandSource::nativeWindow, "floating-window");
     };
@@ -4408,6 +4470,10 @@ void MainComponent::registerWorkspaceCommandProvider()
         { std::string(commandIds::floatMetadataMag), GuiCommandDomain::workspace, "Float Metadata", {}, { "module", "window" } },
         { std::string(commandIds::redockMetadataMag), GuiCommandDomain::workspace, "Redock Metadata", {}, { "module", "window" } },
         { std::string(commandIds::removeMetadataMag), GuiCommandDomain::module, "Remove Metadata Mag", {}, { "module", "close" }, false },
+        { std::string(commandIds::toggleMetadataEdit), GuiCommandDomain::workspace, "Toggle Metadata Edit", {}, { "cue", "loop", "bwf", "ixml" } },
+        { std::string(commandIds::floatMetadataEdit), GuiCommandDomain::workspace, "Float Metadata Edit", {}, { "module", "window" } },
+        { std::string(commandIds::redockMetadataEdit), GuiCommandDomain::workspace, "Redock Metadata Edit", {}, { "module", "window" } },
+        { std::string(commandIds::removeMetadataEdit), GuiCommandDomain::module, "Remove Metadata Edit", {}, { "module", "close" }, false },
         { std::string(commandIds::toggleMarkers), GuiCommandDomain::workspace, "Toggle Markers", {}, { "cue", "timeline", "selection" } },
         { std::string(commandIds::floatMarkers), GuiCommandDomain::workspace, "Float Markers", {}, { "module", "window" } },
         { std::string(commandIds::redockMarkers), GuiCommandDomain::workspace, "Redock Markers", {}, { "module", "window" } },
@@ -4621,6 +4687,11 @@ GuiCommandState MainComponent::resolveWorkspaceCommandState(
         state.checked = activeInUserLayout(WorkspaceModuleId::truePeakLimiter);
         state.disabledReason = "True-Peak Limiter requires an editable ordinary-audio document.";
     }
+    else if (commandId == commandIds::toggleMetadataEdit)
+    {
+        state.enabled = workspaceModuleHost && workspaceModuleHost->isModuleAvailable(WorkspaceModuleId::metadataEdit);
+        state.checked = activeInUserLayout(WorkspaceModuleId::metadataEdit);
+    }
     else if (commandId == commandIds::toggleMarkers)
     {
         state.enabled = workspaceModuleHost != nullptr
@@ -4675,14 +4746,14 @@ GuiCommandState MainComponent::resolveWorkspaceCommandState(
                            || commandId == commandIds::floatTruePeakLimiter
                            || commandId == commandIds::floatPlaylistMag
                            || commandId == commandIds::floatMetadataMag
-                           || commandId == commandIds::floatMarkers;
+                           || commandId == commandIds::floatMarkers || commandId == commandIds::floatMetadataEdit;
         const auto isRemove = commandId == commandIds::removeOutputMeter
                            || commandId == commandIds::removeAmbisonicEnergy
                            || commandId == commandIds::removeParametricEq
                            || commandId == commandIds::removeTruePeakLimiter
                            || commandId == commandIds::removePlaylistMag
                            || commandId == commandIds::removeMetadataMag
-                           || commandId == commandIds::removeMarkers;
+                           || commandId == commandIds::removeMarkers || commandId == commandIds::removeMetadataEdit;
         state.enabled = workspaceModuleHost != nullptr
                      && (isFloat ? activeInUserLayout(id) && !floating
                                  : (isRemove ? activeInUserLayout(id)
@@ -4908,12 +4979,28 @@ GuiCommandResult MainComponent::performWorkspaceCommand(
         togglePlaylistSidebar();
     else if (commandId == commandIds::toggleMetadataSidebar)
         toggleMetadataSidebar();
-    else if (commandId == commandIds::toggleMarkers)
+    else if (commandId == commandIds::toggleMetadataEdit || commandId == commandIds::toggleMarkers)
     {
+        const auto module = commandId == commandIds::toggleMetadataEdit ? WorkspaceModuleId::metadataEdit : WorkspaceModuleId::markers;
         if (workspaceModuleHost == nullptr)
             return GuiCommandResult::failed("Workspace is unavailable.");
-        workspaceModuleHost->setModuleEnabled(WorkspaceModuleId::markers,
-            !workspaceModuleHost->isModuleActive(WorkspaceModuleId::markers));
+        const bool enable = !workspaceModuleHost->isModuleActive(module);
+        workspaceModuleHost->setModuleEnabled(module, enable);
+        if (enable && module == WorkspaceModuleId::metadataEdit && !workspaceModuleHost->isModuleFloating(module))
+        {
+            // Use an existing tall inspector tile when possible, keeping the waveform visible.
+            auto host = WorkspaceModuleId::metadata;
+            if (workspaceModuleHost->getModuleTileBounds(host).getHeight() < 335
+                && workspaceModuleHost->getModuleTileBounds(WorkspaceModuleId::outputMeter).getHeight()
+                    > workspaceModuleHost->getModuleTileBounds(host).getHeight())
+                host = WorkspaceModuleId::outputMeter;
+            if (workspaceModuleHost->isModuleVisible(host))
+            {
+                (void) workspaceModuleHost->dockModule(module, host, WorkspaceDockZone::centre);
+                (void) workspaceModuleHost->activateTab(module);
+            }
+            else (void) workspaceModuleHost->dockModule(module, WorkspaceModuleId::coreWaveform, WorkspaceDockZone::right);
+        }
         refreshTimelineMarkers();
         requestSessionSettingsPersist(120);
         applyChromePresentation();
@@ -5009,14 +5096,14 @@ GuiCommandResult MainComponent::performWorkspaceCommand(
                            || commandId == commandIds::floatTruePeakLimiter
                            || commandId == commandIds::floatPlaylistMag
                            || commandId == commandIds::floatMetadataMag
-                           || commandId == commandIds::floatMarkers;
+                           || commandId == commandIds::floatMarkers || commandId == commandIds::floatMetadataEdit;
         const auto isRemove = commandId == commandIds::removeOutputMeter
                            || commandId == commandIds::removeAmbisonicEnergy
                            || commandId == commandIds::removeParametricEq
                            || commandId == commandIds::removeTruePeakLimiter
                            || commandId == commandIds::removePlaylistMag
                            || commandId == commandIds::removeMetadataMag
-                           || commandId == commandIds::removeMarkers;
+                           || commandId == commandIds::removeMarkers || commandId == commandIds::removeMetadataEdit;
         const auto focusToken = captureFocusReturnToken("floating-window",
             id == WorkspaceModuleId::coreWaveform ? "core.waveform" : "workspace.modules");
 
@@ -6294,6 +6381,11 @@ void MainComponent::loadPlaylistIndex(int index)
 bool MainComponent::confirmDiscardOrSaveIfNeeded(const juce::String& actionDescription, std::function<void()> continuation,
                                                std::function<void()> cancelled)
 {
+    if (!finishMetadataField())
+    {
+        if (cancelled) cancelled();
+        return false;
+    }
     if (!document.hasUnsavedChanges())
     {
         if (continuation)
@@ -7623,8 +7715,20 @@ void MainComponent::repaintMetadataSidebarIfVisible()
         metadataSidebar->repaint();
 }
 
+bool MainComponent::finishMetadataField()
+{
+    if (!workspaceModuleHost) return true;
+    auto* editor = dynamic_cast<MetadataEditComponent*>(workspaceModuleHost->getModuleComponent(WorkspaceModuleId::metadataEdit));
+    return !editor || !editor->isShowing() || editor->finishField();
+}
+
 void MainComponent::saveDocument(bool forceSaveAs, std::function<void(bool)> completion)
 {
+    if (!finishMetadataField())
+    {
+        if (completion) completion(false);
+        return;
+    }
     if (!document.hasAudio())
     {
         if (completion)
@@ -8071,7 +8175,7 @@ void MainComponent::chooseSaveTarget(SingleTrackDocument::SaveIntent intent,
                                                           ? "Save edited audio as"
                                                           : "Export edited audio",
                                                       initialTarget,
-                                                      "*.wav;*.flac;*.aiff;*.aif;*.ogg;*.mp3");
+                                                      "*.wav;*.bwf;*.wave;*.flac;*.aiff;*.aif;*.ogg;*.mp3");
       fileChooser->launchAsync(juce::FileBrowserComponent::saveMode
                                | juce::FileBrowserComponent::canSelectFiles
                                | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -8433,6 +8537,12 @@ void MainComponent::setModernSkin(ModernSkin skin)
 void MainComponent::refreshTimelineMarkers()
 {
     if (workspaceModuleHost == nullptr) return;
+    auto* editor = dynamic_cast<MetadataEditComponent*>(workspaceModuleHost->getModuleComponent(WorkspaceModuleId::metadataEdit));
+    if (editor && editor->isShowing())
+        editor->refresh(!loadInProgress && !bnkDocument.hasBank() && coreLifecycle.isCoreReady(activeDocumentGeneration)
+                            ? document.getState() : nullptr, audioEngine.getCurrentPositionSeconds(), currentSelection);
+    else
+        waveformView.clearFileAnnotations();
     auto* markers = dynamic_cast<TimelineMarkersComponent*>(workspaceModuleHost->getModuleComponent(WorkspaceModuleId::markers));
     if (markers == nullptr || !markers->isShowing()) return;
     markers->setDocument(!loadInProgress && !bnkDocument.hasBank()

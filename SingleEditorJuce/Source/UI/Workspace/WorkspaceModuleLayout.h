@@ -17,7 +17,8 @@ enum class WorkspaceModuleId
     playlist,
     metadata,
     markers,
-    spatialEnergy
+    spatialEnergy,
+    metadataEdit
 };
 
 enum class WorkspaceGridDirection

@@ -1,5 +1,6 @@
 #include "Document/SingleTrackDocument.h"
 #include "Core/NativeFilePath.h"
+#include "Metadata/AudioFileMetadata.h"
 
 #include "Audio/AmbisonicMonitorDecoder.h"
 #include "Audio/AmbisonicBinauralFilterBank.h"
@@ -97,13 +98,18 @@ std::shared_ptr<juce::MemoryMappedAudioFormatReader> createMappedReaderWithForma
     return {};
 }
 
+bool isWaveExtension(const juce::String& extension) noexcept
+{
+    return extension == ".wav" || extension == ".bwf" || extension == ".wave";
+}
+
 std::unique_ptr<juce::AudioFormatReader> createDirectStandardAudioReaderForFile(const juce::File& file)
 {
     if (!file.existsAsFile())
         return {};
 
     const auto extension = file.getFileExtension().toLowerCase();
-    if (extension == ".wav")
+    if (isWaveExtension(extension))
     {
         juce::WavAudioFormat format;
         return createReaderWithFormat(format, file);
@@ -153,7 +159,7 @@ std::shared_ptr<juce::MemoryMappedAudioFormatReader> createDirectMappedReaderFor
         return {};
 
     const auto extension = file.getFileExtension().toLowerCase();
-    if (extension == ".wav")
+    if (isWaveExtension(extension))
     {
         juce::WavAudioFormat format;
         return createMappedReaderWithFormat(format, file, mapEntireFileOnCreate);
@@ -291,7 +297,7 @@ juce::StringArray inspectContainerMetadata(const juce::File& file)
         return labels;
     }
 
-    if (extension == ".wav" || extension == ".wave")
+    if (isWaveExtension(extension))
     {
         const auto container = readFourCC(*stream);
         stream->readInt();
@@ -813,18 +819,18 @@ SingleTrackDocument::SaveMetadataReport buildSaveMetadataReport(
 
     for (const auto& key : sourceInfo.metadata.getAllKeys())
     {
-        const auto targetCanPreserve = (targetExtension == ".wav" && sourceExtension == ".wav")
+        const auto targetCanPreserve = (isWaveExtension(targetExtension) && isWaveExtension(sourceExtension))
                                     || ((targetExtension == ".aif" || targetExtension == ".aiff")
                                         && (sourceExtension == ".aif" || sourceExtension == ".aiff" || sourceExtension == ".aifc"))
                                     || (targetExtension == ".ogg" && isOggMetadataKey(key))
-                                    || (targetExtension == ".wav" && key.equalsIgnoreCase("ChannelMask"));
+                                    || (isWaveExtension(targetExtension) && key.equalsIgnoreCase("ChannelMask"));
         classify(key, targetCanPreserve);
     }
 
     for (const auto& label : inspectContainerMetadata(sourceInfo.file))
     {
         const auto isUnsupported = label.startsWith("Unsupported ");
-        const auto sameWave = sourceExtension == ".wav" && targetExtension == ".wav";
+        const auto sameWave = isWaveExtension(sourceExtension) && isWaveExtension(targetExtension);
         const auto sameAiff = (sourceExtension == ".aif" || sourceExtension == ".aiff" || sourceExtension == ".aifc")
                            && (targetExtension == ".aif" || targetExtension == ".aiff");
         const auto targetCanPreserve = !isUnsupported
@@ -921,7 +927,7 @@ juce::AudioChannelSet makeWriterChannelLayoutForWaveMask(int channelCount, juce:
 bool shouldPreserveWaveChannelMaskOnWrite(const juce::File& targetFile) noexcept
 {
     const auto extension = targetFile.getFileExtension().toLowerCase();
-    return extension == ".wav" || extension == ".bwf";
+    return isWaveExtension(extension);
 }
 
 SingleTrackDocument::FileInfo makeFileInfoFromReader(const juce::File& file, const juce::AudioFormatReader& reader)
@@ -937,7 +943,7 @@ SingleTrackDocument::FileInfo makeFileInfoFromReader(const juce::File& file, con
     info.numChannels = static_cast<int>(reader.numChannels);
     info.bitsPerSample = reader.bitsPerSample;
     info.isFloat32Source = reader.usesFloatingPointData && reader.bitsPerSample == 32
-                        && file.hasFileExtension("wav;bwf;aif;aiff;aifc");
+                        && file.hasFileExtension("wav;bwf;wave;aif;aiff;aifc");
     info.numSamples = reader.lengthInSamples;
     info.durationSeconds = reader.sampleRate > 0.0 ? static_cast<double>(reader.lengthInSamples) / reader.sampleRate : 0.0;
     info.channelLayout = makeChannelLayoutForMetadata(info.numChannels, info.metadata);
@@ -964,7 +970,7 @@ bool supportsMemoryMappedOpen(const juce::File& file)
         return false;
 
     const auto extension = file.getFileExtension().toLowerCase();
-    return extension == ".wav"
+    return isWaveExtension(extension)
         || extension == ".aif"
         || extension == ".aiff" || extension == ".aifc";
 }
@@ -1324,7 +1330,7 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
     // unsupported source cannot provide proof, ordinary reading still works;
     // a later recovery consumer must report that missing proof explicitly.
     std::unique_ptr<media::SourceFileLease> sourceLease;
-    if (file.hasFileExtension("wav;aif;aiff;aifc;flac;ogg;mp3")) media::SourceFileLease::open(file, sourceLease);
+    if (file.hasFileExtension("wav;wave;bwf;aif;aiff;aifc;flac;ogg;mp3")) media::SourceFileLease::open(file, sourceLease);
     prepared.readerSourceFile = file;
     if (WindowsMediaAudioService::needsDecodedAudio(file))
     {
@@ -1869,6 +1875,12 @@ SingleTrackDocument::StatePtr SingleTrackDocument::getState() const noexcept
     return currentState;
 }
 
+juce::File SingleTrackDocument::getDocumentFile() const
+{
+    const juce::ScopedLock sl(stateLock);
+    return documentTargetFile == juce::File() ? currentState->info.file : documentTargetFile;
+}
+
 SingleTrackDocument::FileInfo SingleTrackDocument::getFileInfo() const
 {
     const juce::ScopedLock sl(stateLock);
@@ -1881,7 +1893,7 @@ SingleTrackDocument::FileInfo SingleTrackDocument::getFileInfo() const
         {
             info.bitsPerSample = documentSourceVersion->bitsPerSample;
             info.formatName = documentSourceVersion->readerFormat;
-            info.isFloat32Source = documentSourceVersion->isFloat32 && info.file.hasFileExtension("wav;bwf;aif;aiff;aifc");
+            info.isFloat32Source = documentSourceVersion->isFloat32 && info.file.hasFileExtension("wav;bwf;wave;aif;aiff;aifc");
         }
     }
     return info;
@@ -2207,6 +2219,57 @@ bool SingleTrackDocument::removeEnvelopePoint(int index)
     next->envelopeRevision = nextEnvelopeRevisionNumber();
     commitState(std::move(next), true, CanonicalMutation::Kind::envelopeReplace);
     return true;
+}
+
+juce::Result SingleTrackDocument::openEditableMetadata(std::shared_ptr<const filemeta::Source>& source) const
+{
+    const auto state = getState();
+    const auto file = getDocumentFile();
+    if (!state->info.isValid() || state->isPreviewOnly() || state->info.recoveryBacked)
+        return juce::Result::fail("Open an editable WAV/BWF or AIFF recording.");
+    if (state->info.metadataSource && filemeta::sameContainer(state->info.metadataSource->format, file))
+    {
+        source = state->info.metadataSource;
+        return juce::Result::ok();
+    }
+    media::SourceFileWitness::Ptr version;
+    {
+        const juce::ScopedLock sl(stateLock);
+        if (state != currentState || file != getDocumentFile()) return juce::Result::fail("The recording changed.");
+        version = file == state->info.file && state->sourceFileWitness ? state->sourceFileWitness : documentSourceVersion;
+    }
+    return filemeta::openSource(file, version, source);
+}
+
+juce::Result SingleTrackDocument::editFileMetadata(StatePtr expected, std::shared_ptr<const filemeta::Source> source,
+                                                   const filemeta::Values& values)
+{
+    if (!source || !expected || expected != getState() || !filemeta::sameContainer(source->format, getDocumentFile()))
+        return juce::Result::fail("The recording changed before this edit.");
+    if (auto result = filemeta::validate(values, source->format, expected->info.numSamples); result.failed())
+        return result;
+    if (filemeta::fromFacts(*source, expected->info.metadata) == values) return juce::Result::ok();
+    auto next = std::make_shared<State>(*expected);
+    next->info.metadataSource = source;
+    filemeta::updateFacts(*source, values, next->info.metadata);
+    {
+        const juce::ScopedLock sl(stateLock);
+        if (currentState != expected) return juce::Result::fail("The recording changed before this edit.");
+        if (expected->info.metadataSource != source)
+        {
+            // Undoing the first edit must also restore the original container on the next save.
+            auto baseline = std::make_shared<State>(*expected);
+            baseline->info.metadataSource = source;
+            pushUndoState(std::move(baseline));
+        }
+        else pushUndoState(expected);
+        next->changeGeneration = nextChangeGenerationNumber();
+        currentState = next;
+        redoStack.clear();
+        lastCanonicalMutation.reset();
+    }
+    notifyDocumentChanged(std::move(next));
+    return juce::Result::ok();
 }
 
 bool SingleTrackDocument::applySelectionGain(const juce::Range<double>& selectionSeconds, float linearGain)
@@ -2738,6 +2801,20 @@ SingleTrackDocument::SaveSnapshot SingleTrackDocument::createSaveSnapshot(
                                                   state->hasTimelineEdits,
                                                   state->safeTimelineMetadataKeys,
                                                   state->transformedMetadataKeys);
+    if (state->info.metadataSource && filemeta::sameContainer(state->info.metadataSource->format, resolvedTarget)
+        && !state->hasTimelineEdits)
+    {
+        // The container editor streams opaque chunks verbatim for same-format writes.
+        for (auto* list : { &metadataReport.rejectedKeys, &metadataReport.omittedKeys })
+            for (int i = list->size(); --i >= 0;)
+                if ((*list)[i].startsWith("Unsupported "))
+                {
+                    metadataReport.preservedKeys.addIfNotAlreadyThere((*list)[i]);
+                    list->remove(i);
+                }
+        if (metadataReport.rejectedKeys.isEmpty() && metadataReport.omittedKeys.isEmpty())
+            metadataReport.description = "Recording metadata and source chunks preserved.";
+    }
     return { state,
              resolvedTarget,
              state->changeGeneration,
@@ -2806,6 +2883,11 @@ SingleTrackDocument::SaveWriteResult SingleTrackDocument::writeSaveSnapshot(cons
 #if JUCE_WINDOWS
     if (snapshot.state->sourceFileWitness && snapshot.state->sourceFileWitness->file == snapshot.targetFile
         && !snapshot.state->sourceFileWitness->retainedInput()) originalBacking = snapshot.state->sourceFileWitness;
+    if (!originalBacking && snapshot.state->info.metadataSource)
+    {
+        const auto& backing = snapshot.state->info.metadataSource->witness;
+        if (backing && backing->file == snapshot.targetFile && !backing->retainedInput()) originalBacking = backing;
+    }
     const auto expectedSource = replacesLoadedSource && snapshot.sourceVersion ? snapshot.sourceVersion : originalBacking;
     if (expectedSource)
     {
@@ -2857,14 +2939,33 @@ SingleTrackDocument::SaveWriteResult SingleTrackDocument::writeSaveSnapshot(cons
                                                            + targetFile.getFileExtension());
     files::nativeFile(temporaryFile).deleteFile();
 
-    if (!writeStateAudioToFile(*snapshot.state,
-                               files::nativeFile(temporaryFile),
-                               snapshot.encodingOptions,
-                               snapshot.metadataReport.omittedKeys))
+    const auto& metadataSource = snapshot.state->info.metadataSource;
+    juce::Result written = juce::Result::ok();
+    if (metadataSource && filemeta::sameContainer(metadataSource->format, targetFile)
+        && (!snapshot.state->hasTimelineEdits || snapshot.metadataReport.omittedKeys.isEmpty()))
+    {
+        const bool useOriginalSamples = snapshot.state->matchesSourceFileAudio
+            && metadataSource->file == snapshot.state->info.file
+            && snapshot.state->sourceFileWitness == metadataSource->witness
+            && isEnvelopeFlatUnity(snapshot.state->envelopePoints)
+            && (!snapshot.encodingOptions.pcmBitDepth || snapshot.encodingOptions.pcmBitDepth == snapshot.state->info.bitsPerSample);
+        if (useOriginalSamples)
+            written = filemeta::writeContainer(*metadataSource, snapshot.state->info.metadata, temporaryFile);
+        else
+        {
+            juce::TemporaryFile audio(temporaryFile, juce::TemporaryFile::useHiddenFile);
+            if (!writeStateAudioToFile(*snapshot.state, files::nativeFile(audio.getFile()), snapshot.encodingOptions, snapshot.metadataReport.omittedKeys))
+                written = juce::Result::fail("The edited audio could not be rendered.");
+            else written = filemeta::writeContainer(*metadataSource, snapshot.state->info.metadata, temporaryFile, audio.getFile());
+        }
+    }
+    else if (!writeStateAudioToFile(*snapshot.state, files::nativeFile(temporaryFile), snapshot.encodingOptions, snapshot.metadataReport.omittedKeys))
+        written = juce::Result::fail("The rendered audio could not be written.");
+    if (written.failed())
     {
         files::nativeFile(temporaryFile).deleteFile();
         result.failureReason = SaveFailureReason::writeFailed;
-        result.errorMessage = "The rendered audio could not be written.";
+        result.errorMessage = written.getErrorMessage();
         return result;
     }
 
@@ -3353,8 +3454,8 @@ bool SingleTrackDocument::writeStateAudioToFile(const State& state,
                            .withMetadataValues(metadataValues);
 
     const auto targetExtension = targetFile.getFileExtension().toLowerCase();
-    if (bits == 32 && targetFile.hasFileExtension("wav;bwf")
-        && state.info.file.hasFileExtension("wav;bwf;aif;aiff;aifc"))
+    if (bits == 32 && targetFile.hasFileExtension("wav;bwf;wave")
+        && state.info.file.hasFileExtension("wav;bwf;wave;aif;aiff;aifc"))
     {
         using SampleFormat = juce::AudioFormatWriterOptions::SampleFormat;
         writerOptions = writerOptions.withSampleFormat(state.info.isFloat32Source
@@ -3517,7 +3618,7 @@ void SingleTrackDocument::registerFormats(juce::AudioFormatManager& manager)
 bool SingleTrackDocument::canWriteExtension(const juce::String& extension) noexcept
 {
     const auto ext = extension.toLowerCase();
-    return ext == ".wav" || ext == ".flac" || ext == ".aiff" || ext == ".aif"
+    return isWaveExtension(ext) || ext == ".flac" || ext == ".aiff" || ext == ".aif"
         || ext == ".ogg" || ext == ".mp3";
 }
 
@@ -3525,7 +3626,7 @@ std::unique_ptr<juce::AudioFormat> SingleTrackDocument::createWriterFormatForExt
 {
     const auto ext = extension.toLowerCase();
 
-    if (ext == ".wav")
+    if (isWaveExtension(ext))
         return std::make_unique<juce::WavAudioFormat>();
 
     if (ext == ".flac")
@@ -3579,7 +3680,10 @@ void SingleTrackDocument::commitState(std::shared_ptr<State> newState, bool push
         const juce::ScopedLock sl(stateLock);
         const auto before = mutationKind ? getMediaIdentity().document : media::DocumentIdentity {};
         if (pushUndo && currentState != nullptr)
+        {
+            if (newState->audioRevision != currentState->audioRevision) newState->matchesSourceFileAudio = false;
             pushUndoState(currentState);
+        }
 
         currentState = publishedState;
         if (pushUndo)

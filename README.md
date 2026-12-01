@@ -37,7 +37,8 @@
 | 听音频、找位置 | 播放、暂停、定位、播放列表、波形缩放、分声道或合并显示、频谱查看 |
 | 修改一个文件 | 时间选区、增益与包络、淡入淡出、删除片段、Undo / Redo |
 | 保存编辑结果 | Save、Save As、Export Audio，以及对应格式的编码选项 |
-| 进一步检查和处理 | Parametric EQ、True-Peak Limiter、输出电平、元数据和标记查看、多声道监听与输出路由 |
+| 进一步检查和处理 | Parametric EQ、True-Peak Limiter、输出电平、元数据查看、多声道监听与输出路由 |
+| 准备采样素材（开发版） | 在波形上写入命名 cue、从选区创建采样循环，编辑 BWF/iXML 录音信息。[Metadata Edit 操作方法](MANUAL.md#metadata-edit) |
 | 游戏音频 | 通过可选 vgmstream 运行库读取 WEM、BNK 媒体；事件与项目关联能力受支持范围限制 |
 | 批量处理 | 独立 CLI 的分析、单文件处理、批处理与诊断入口 |
 

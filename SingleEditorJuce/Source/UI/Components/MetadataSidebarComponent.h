@@ -24,6 +24,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    std::function<void()> onEditMetadata;
     void refreshChannelControls();
     void beginTypedMetadataGeneration(std::uint64_t generation);
     void clearTypedMetadataInspector();
@@ -67,6 +68,12 @@ private:
     std::unique_ptr<TypedMetadataInspectorComponent> typedMetadataInspector;
     ModernFileSummaryComponent fileSummary;
     juce::TextButton monitorDisclosure, detailsDisclosure;
+    class EditButton final : public juce::Button
+    {
+    public:
+        EditButton() : Button("Edit file metadata") {}
+        void paintButton(juce::Graphics&, bool hovered, bool down) override;
+    } editMetadata;
     juce::Component modernContent;
     juce::Viewport modernViewport;
     // BNK presentation is created only after an explicit bank open and released

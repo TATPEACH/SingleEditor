@@ -303,6 +303,7 @@ private:
     void toggleAudioPlaybackOrQueue();
     void refreshTransportReadout();
     void refreshTimelineMarkers();
+    bool finishMetadataField();
     void setModernAppearanceTheme(ModernTheme theme);
     void setModernSkin(ModernSkin skin);
     void setEngineStatus(const juce::String& text, bool showNotice = true);

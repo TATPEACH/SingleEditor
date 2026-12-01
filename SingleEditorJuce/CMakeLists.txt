@@ -4138,6 +4138,8 @@ single_editor_declare_code_unit(
 
 set(SINGLE_EDITOR_DOCUMENT_AUDIO_SOURCE
     Source/Document/SingleTrackDocument.cpp
+    Source/Metadata/AudioFileMetadata.cpp
+    Source/Metadata/MetadataContainer.cpp
 )
 
 set(SINGLE_EDITOR_AUDIO_ENGINE_SOURCE
@@ -4254,6 +4256,7 @@ target_sources(SingleEditor
         Source/UI/Components/SpeakerGeometryMagComponent.cpp
         Source/UI/Components/OutputMeterPanelComponent.cpp
         Source/UI/Components/TimelineMarkersComponent.cpp
+        Source/UI/Components/MetadataEditComponent.cpp
         Source/UI/Components/ParametricEqMagComponent.cpp
         Source/UI/Components/TruePeakLimiterMagComponent.cpp
         Source/UI/Components/ModernIconButton.cpp
@@ -4332,6 +4335,7 @@ target_link_libraries(SingleEditorLogicTests
 
 add_executable(SingleEditorDocumentTests
     Tests/DocumentSaveTests.cpp
+    Tests/MetadataEditTests.cpp
     Tests/PackedMediaLifecycleTests.cpp
     Tests/BankDecodeOperationTests.cpp
     Tests/BankOpenRequestTests.cpp

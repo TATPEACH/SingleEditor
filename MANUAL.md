@@ -316,9 +316,23 @@ Mag 是工作区中的一个功能面板，例如 Playlist、Metadata、Markers�
 
 ## 文件信息、多声道与 Ambisonics
 
-**File information / Metadata** 显示当前文件的时长、采样率、位深、声道和可识别元数据。**Detailed metadata…** 展开详细信息；它是查看器，当前没有通用标签编辑器承诺。
+**File information** 显示文件格式、时长和声道等信息。点击标题栏的铅笔进入 **Metadata Edit**，也可从 **More → Mag → Metadata Edit** 打开。**Detailed metadata…** 展开原始信息。独立的 **Markers** 面板提供播放位置、选区和 cue 的快速导航。
 
-**Markers** 面板显示当前播放位置、选区边界和可识别 WAV cue 标记。点击标记行或选中后按 **Enter** 可定位。当前面板以查看、跳转为主，不能据此认为已有任意标记新增、重命名和写回操作。
+### Metadata Edit
+
+| 页签 | 操作 |
+| --- | --- |
+| **Markers** | 在波形上点击目标位置，再点 **+ At cursor**。输入名字，按 **Enter**。点列表中的 cue 可跳到该处，点波形上方的同名旗标可选中该行。在 **Position** 里输入精确位置，**Remove** 删除选中的 cue。 |
+| **Loops** | 在波形上拖出选区，点 **+ From selection** 创建采样循环。点循环行可在波形中选中其范围。可以单独修改 **Start (inclusive)** 和 **End (exclusive)**。**Remove** 删除当前循环。 |
+| **Recording** | 对 WAV/BWF 可编辑 BWF 的描述、录制方和来源引用，以及 iXML 的场景、条次和备注。BWF 三个固定长度字段用 ASCII，中文可写在 iXML 备注中。 |
+
+位置默认使用采样帧。点 **Samples** 可切换到秒，再点 **Seconds** 切回。以 48 kHz 为例，将循环起点设为 `2400`、终点设为 `14400`，会循环播放 0.05 到 0.30 秒之间的 12,000 帧。WAV 的 `smpl` 记录首尾两个包含在内的采样，因此文件中保存的末帧是 `14399`。
+
+按 **Enter** 或移出输入框提交字段编辑。面板的 **Undo** 和主工具栏共用文档撤销历史。点 **Save** 或按 **Ctrl+S** 写入当前文件，**Save As** 可保留一份原件。单独编辑标准 WAV/BWF 或 AIFF 的元数据时，同格式同位深保存会保留音频样本。转码或裁剪使用对应格式的保存规则。
+
+标准 WAV 使用 `cue ` 和 `LIST/adtl` 保存 cue 位置与名称，使用 `smpl` 保存采样循环。AIFF 的 `MARK` 保存标记，`INST` 通过标记 ID 指定 Sustain 和 Release 两种循环。新增 AIFF 循环会复用同一采样位置的标记，或自动创建端点。循环仍引用的端点可以移动，删除前先移除对应循环。其他容器仍可到 **File information** 查看支持的字段。
+
+**在 Wwise 中使用**。将保存好的 WAV 导入 Sound SFX，在声音属性里打开 **Loop** 以使用文件循环点。游戏代码可以在 `PostEvent` 时订阅 `AK_Marker`，接收 cue 名称和采样位置。用 Wwise 2025.1.10 做过实际 SoundBank 播放验证，两条命名 cue 在上述循环中每轮依次触发。
 
 ### Channel monitor
 

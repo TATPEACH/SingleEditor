@@ -704,6 +704,10 @@ MetadataSidebarComponent::MetadataSidebarComponent(AudioEngine& engineToUse,
             };
             modernContent.addAndMakeVisible(button);
         }
+        editMetadata.setTitle("Edit file metadata");
+        editMetadata.setTooltip("Edit recording fields, cue markers and sampler loops");
+        editMetadata.onClick = [this] { if (onEditMetadata) onEditMetadata(); };
+        addAndMakeVisible(editMetadata);
         monitorDisclosure.setTitle("Show channel monitoring controls");
         detailsDisclosure.setTitle("Show detailed metadata");
         for (auto* component : std::array<juce::Component*, 6> { &channelOrderBox, &monitorModeBox,
@@ -867,11 +871,31 @@ void MetadataSidebarComponent::showAmbisonicOrientationDialog()
     options.launchAsync();
 }
 
+void MetadataSidebarComponent::EditButton::paintButton(juce::Graphics& g, bool hovered, bool down)
+{
+    const auto r = getLocalBounds().toFloat().reduced(1.0f);
+    if (hovered || down || hasKeyboardFocus(false))
+    {
+        g.setColour(RendererVisualStyle::accentSoft());
+        g.fillRoundedRectangle(r, 5);
+    }
+    const auto centre = r.getCentre();
+    juce::Path pencil;
+    pencil.startNewSubPath(-5, 2);
+    pencil.lineTo(2.6f, -5.6f); pencil.quadraticTo(3.4f, -6.4f, 4.2f, -5.6f);
+    pencil.lineTo(5.6f, -4.2f); pencil.quadraticTo(6.4f, -3.4f, 5.6f, -2.6f);
+    pencil.lineTo(-2, 5); pencil.lineTo(-6, 6); pencil.closeSubPath();
+    pencil.startNewSubPath(1.1f, -4.1f); pencil.lineTo(4.1f, -1.1f);
+    g.setColour(hovered || down ? RendererVisualStyle::accentBlue() : RendererVisualStyle::secondaryText());
+    g.strokePath(pencil, juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                 juce::AffineTransform::translation(centre.x, centre.y));
+}
+
 void MetadataSidebarComponent::paint(juce::Graphics& g)
 {
     if (!RendererVisualStyle::isClassic() && !bnkDocument.getBankInfo().isValid())
     {
-        ModernPanelPainter::paint(g, getLocalBounds(), "File information", ModernPanelPainter::Icon::information);
+        ModernPanelPainter::paint(g, getLocalBounds(), "File information", ModernPanelPainter::Icon::information, editMetadata.isVisible() ? 25 : 0);
         return;
     }
     auto bounds = getLocalBounds().toFloat();
@@ -1089,6 +1113,7 @@ void MetadataSidebarComponent::resized()
     }
     const bool modernOrdinary = !RendererVisualStyle::isClassic() && !bankActive;
     modernViewport.setVisible(modernOrdinary);
+    editMetadata.setVisible(modernOrdinary && engine.getLoadedFileInfo().isValid());
     if (modernOrdinary)
     {
         layoutModernInspector();
@@ -1309,6 +1334,7 @@ void MetadataSidebarComponent::layoutModernInspector()
     detailsDisclosure.setButtonText(detailsDisclosure.getToggleState() ? "Hide detailed metadata" : "Detailed metadata...");
     monitorDisclosure.setEnabled(available);
     detailsDisclosure.setEnabled(typedMetadataInspector != nullptr);
+    editMetadata.setBounds(juce::jmax(0, getWidth() - 55), 4, 24, 24);
     monitorDisclosure.setBounds(row(27));
     const bool showMonitor = available && monitorDisclosure.getToggleState();
     for (auto* c : std::array<juce::Component*, 6> { &channelOrderBox, &monitorModeBox, &pingRoleBox,

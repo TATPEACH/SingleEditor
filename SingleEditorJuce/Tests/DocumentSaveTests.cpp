@@ -27,6 +27,7 @@
  #include <winioctl.h>
 #endif
 
+int runMetadataEditTests(const juce::File&);
 void runRecoveryAudioGraphTests();
 int runPackedDecoderFixture(int argc, char* argv[]);
 int runPackedCacheObserver(const juce::File&, bool cancel);
@@ -2408,6 +2409,11 @@ void runRecoveryServiceQuotaTests(const juce::File&);
 
 int main(int argc, char* argv[])
 {
+    if (argc == 3 && juce::String(argv[1]) == "--metadata-edit")
+    {
+        juce::ScopedJuceInitialiser_GUI gui;
+        return runMetadataEditTests(juce::File(juce::String::fromUTF8(argv[2])));
+    }
     if (argc == 2 && juce::String(argv[1]) == "--float-recording")
     { runFloatRecordingWorkflowTest(); return 0; }
     if (argc == 4 && juce::String(argv[1]) == "--audio-import")
@@ -2674,6 +2680,10 @@ int main(int argc, char* argv[])
     runExternalSourceIdentityConflictTest();
     runNativeWriteFormatRoundTripTest();
     runFloatRecordingWorkflowTest();
+    const auto annotationFixtures = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                        .getNonexistentChildFile("SingleEditor-MetadataEdit", "", false);
+    if (const auto result = runMetadataEditTests(annotationFixtures); result != 0) return result;
+    annotationFixtures.deleteRecursively();
     runMp3RejectsImplicitMultichannelDownmixTest();
     runPlaybackAvailabilityStateTest();
     runContiguousPlaybackBoundaryTest();

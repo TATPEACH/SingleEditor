@@ -478,7 +478,7 @@ juce::String WorkspaceSessionSupport::makeRetainedAudioKey(const juce::File& fil
 
 bool WorkspaceSessionSupport::isRetainablePlaylistAudioFile(const juce::File& file) noexcept
 {
-    return file.hasFileExtension("wav;flac;aiff;aif;aifc;ogg;mp3;m4a;opus");
+    return file.hasFileExtension("wav;wave;bwf;flac;aiff;aif;aifc;ogg;mp3;m4a;opus");
 }
 
 juce::String WorkspaceSessionSupport::makeBnkProjectMappingKey(const juce::File& bankFile)
