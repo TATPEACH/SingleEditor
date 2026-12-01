@@ -1330,7 +1330,7 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
     // unsupported source cannot provide proof, ordinary reading still works;
     // a later recovery consumer must report that missing proof explicitly.
     std::unique_ptr<media::SourceFileLease> sourceLease;
-    if (file.hasFileExtension("wav;wave;bwf;aif;aiff;aifc;flac;ogg;mp3")) media::SourceFileLease::open(file, sourceLease);
+    if (file.hasFileExtension("wav;wave;bwf;aif;aiff;aifc;flac;ogg;mp3")) media::SourceFileLease::openDocumentFile(file, sourceLease);
     prepared.readerSourceFile = file;
     if (WindowsMediaAudioService::needsDecodedAudio(file))
     {
@@ -1400,7 +1400,8 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
         return prepared;
     }
 
-    if (auto mappedReader = createMemoryMappedReaderForFile(file))
+    const auto audioFile = sourceLease ? sourceLease->ioFile() : file;
+    if (auto mappedReader = createMemoryMappedReaderForFile(audioFile))
     {
         setPreparedReaderInfo(prepared, file, *mappedReader);
         if (prepared.info.isValid())
@@ -1411,7 +1412,7 @@ SingleTrackDocument::PreparedFileLoad SingleTrackDocument::prepareAudioFileForOp
         }
     }
 
-    prepared.ownedReader = createReaderForFile(file);
+    prepared.ownedReader = createReaderForFile(audioFile);
     if (prepared.ownedReader == nullptr)
         return prepared;
 
@@ -1523,8 +1524,8 @@ std::shared_ptr<SingleTrackDocument::State> SingleTrackDocument::createStateFrom
     newState->matchesSourceFileAudio = true;
 
     std::unique_ptr<media::SourceFileLease> sourceLease;
-    media::SourceFileLease::open(file, sourceLease);
-    if (auto mappedReader = createMemoryMappedReaderForFile(file))
+    media::SourceFileLease::openDocumentFile(file, sourceLease);
+    if (auto mappedReader = createMemoryMappedReaderForFile(sourceLease ? sourceLease->ioFile() : file))
     {
         if (mappedReader->sampleRate != newState->info.sampleRate || mappedReader->numChannels != static_cast<unsigned int>(newState->info.numChannels)
             || mappedReader->lengthInSamples != newState->info.numSamples) return {};
@@ -2627,10 +2628,10 @@ SingleTrackDocument::beginEqualLengthAudioMutation(StatePtr expectedState)
                 else
                 {
                     std::unique_ptr<media::SourceFileLease> opened;
-                    if (media::SourceFileLease::open(witness->file, opened).failed()
+                    if (media::SourceFileLease::openDocumentFile(witness->file, opened).failed()
                         || !opened->witness()->sameFileVersion(*witness)) return {};
                     lease = std::move(opened);
-                    reader = createReaderForFile(witness->file);
+                    reader = createReaderForFile(lease->ioFile());
                 }
                 if (!reader || reader->sampleRate != expectedState->info.sampleRate) return {};
             }
@@ -3088,7 +3089,7 @@ bool SingleTrackDocument::markSaveSnapshotCommitted(const SaveSnapshot& snapshot
 #if JUCE_WINDOWS
     if (!result.publication || !result.publication->matches(snapshot)) return false;
     std::unique_ptr<media::SourceFileLease> savedFile;
-    if (media::SourceFileLease::open(snapshot.targetFile, savedFile).failed()
+    if (media::SourceFileLease::openDocumentFile(snapshot.targetFile, savedFile).failed()
         || !savedFile->witness()->sameFileVersion(*result.publication->targetVersion())) return false;
 #endif
 

@@ -70,18 +70,35 @@ Tag group(juce::InputStream& in, const Chunk& c)
         return "adtl";
     return c.tag;
 }
-std::unique_ptr<juce::InputStream> openInput(const Source& s, std::unique_ptr<media::SourceFileLease>& guard)
+Result openInput(const Source& source, std::unique_ptr<media::SourceFileLease>& guard,
+                 std::unique_ptr<juce::InputStream>& input)
 {
-    if (s.witness)
-    {
-        if (auto retained = s.witness->retainedInput())
-            return media::SourceFileLease::createRetainedInputStream(retained);
+    if (source.witness)
+        if (auto retained = source.witness->retainedInput())
+        {
+            input = media::SourceFileLease::createRetainedInputStream(retained);
+            return input ? Result::ok() : fail("The previous version of this recording is unavailable.");
+        }
+
+    auto file = source.file;
 #if JUCE_WINDOWS
-        if (media::SourceFileLease::open(s.file, guard).failed() || !s.witness->sameFileVersion(*guard->witness()))
-            return {};
-#endif
+    const auto opened = media::SourceFileLease::openDocumentFile(file, guard);
+    if (opened.failed())
+    {
+        if (opened.getErrorMessage() == "source_lease_parent")
+            return fail("The recording's folder could not be accessed. Check the drive or linked folder, then reopen the file.");
+        if (opened.getErrorMessage() == "source_lease_path_changed")
+            return fail("The file location changed. Reopen the recording to edit its metadata.");
+        return fail("The recording could not be opened for editing. Check file access and close any app locking the file.");
     }
-    return files::nativeFile(s.file).createInputStream();
+    if (source.witness && !source.witness->sameFileVersion(*guard->witness()))
+        return fail("The original recording changed. Reopen it to edit its metadata.");
+    file = guard->ioFile();
+#else
+    juce::ignoreUnused(guard);
+#endif
+    input = files::nativeFile(file).createInputStream();
+    return input ? Result::ok() : fail("The recording could not be read. Check that the file is available.");
 }
 void store32(void* p, uint32_t value)
 {
@@ -380,18 +397,9 @@ Result openSource(const juce::File& file, media::SourceFileWitness::Ptr witness,
     source->file = file;
     source->witness = std::move(witness);
     std::unique_ptr<media::SourceFileLease> guard;
-#if JUCE_WINDOWS
-    if (!source->witness)
-    {
-        if (auto opened = media::SourceFileLease::open(file, guard); opened.failed())
-            return fail("Cannot open this source for editing. " + opened.getErrorMessage());
-        source->witness = guard->witness();
-        guard.reset();
-    }
-#endif
-    auto in = openInput(*source, guard);
-    if (!in)
-        return fail("The source changed. Reopen the recording to edit its metadata.");
+    std::unique_ptr<juce::InputStream> in;
+    if (auto opened = openInput(*source, guard, in); opened.failed()) return opened;
+    if (!source->witness && guard) source->witness = guard->witness();
     Directory dir;
     if (auto r = scan(*in, dir); r.failed())
         return r;
@@ -446,9 +454,8 @@ Result writeContainer(const Source& src, const juce::StringPairArray& facts, con
                       const juce::File& rendered)
 {
     std::unique_ptr<media::SourceFileLease> guard;
-    auto original = openInput(src, guard);
-    if (!original)
-        return fail("Original container changed or is unavailable.");
+    std::unique_ptr<juce::InputStream> original;
+    if (auto opened = openInput(src, guard, original); opened.failed()) return opened;
     Directory dir;
     if (auto r = scan(*original, dir); r.failed())
         return r;

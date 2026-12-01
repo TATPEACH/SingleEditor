@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cwchar>
 #include <mutex>
+#include <filesystem>
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -21,6 +22,18 @@ struct Handle final
     HANDLE value = INVALID_HANDLE_VALUE;
     ~Handle() { if (value != INVALID_HANDLE_VALUE && value != nullptr) CloseHandle(value); }
 };
+juce::File physicalDirectory(const juce::File& directory)
+{
+    std::error_code error;
+    const auto resolved = std::filesystem::canonical(files::nativePath(directory).toWideCharPointer(), error);
+    if (error) return {};
+    juce::String path(resolved.c_str());
+    if (path.startsWithIgnoreCase("\\\\?\\UNC\\")) path = "\\\\" + path.substring(8);
+    else if (path.startsWith("\\\\?\\") && path[5] == ':') path = path.substring(4);
+    else if (path.startsWith("\\\\?\\")) return {};
+    return juce::File(path);
+}
+
 int64_t ticks(const FILETIME& value)
 { return static_cast<int64_t>((static_cast<uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime); }
 juce::Result observe(HANDLE handle, const juce::File& file, SourceFileWitness& output)
@@ -71,6 +84,7 @@ struct SourceFileLease::Impl final
 #if JUCE_WINDOWS
     std::vector<std::unique_ptr<Handle>> parents;
     Handle file;
+    juce::File resolvedParent;
     bool writable = false;
     bool replacementSource = false, retained = false;
     mutable std::mutex readMutex;
@@ -88,13 +102,24 @@ bool SourceFileLease::protectsInput(const SourceFileWitness& input) const noexce
 #endif
 }
 juce::Result SourceFileLease::open(const juce::File& file, std::unique_ptr<SourceFileLease>& output)
-{ return openInternal(file, output, false); }
+{ return openInternal(file, output, Access::strictRead); }
+juce::Result SourceFileLease::openDocumentFile(const juce::File& file, std::unique_ptr<SourceFileLease>& output)
+{ return openInternal(file, output, Access::documentRead); }
+juce::File SourceFileLease::ioFile() const
+{
+#if JUCE_WINDOWS
+    if (impl->resolvedParent != juce::File()) return impl->resolvedParent.getChildFile(facts->file.getFileName());
+#endif
+    return facts->file;
+}
 juce::Result SourceFileLease::openStagedWrite(const juce::File& file, std::unique_ptr<SourceFileLease>& output)
-{ return openInternal(file, output, true); }
-juce::Result SourceFileLease::openInternal(const juce::File& file, std::unique_ptr<SourceFileLease>& output, bool write, bool replacementSource) try
+{ return openInternal(file, output, Access::stagedWrite); }
+juce::Result SourceFileLease::openInternal(const juce::File& file, std::unique_ptr<SourceFileLease>& output,
+                                           Access access, const juce::File& requestedName) try
 {
     if (file == juce::File() || file.getFullPathName().length() > 4096) return juce::Result::fail("source_lease_path");
 #if JUCE_WINDOWS
+    const bool write = access == Access::stagedWrite, replacementSource = access == Access::replacementRead;
     auto lease = std::unique_ptr<SourceFileLease>(new SourceFileLease());
     std::vector<juce::File> parents;
     for (auto path = file.getParentDirectory();; path = path.getParentDirectory())
@@ -110,8 +135,21 @@ juce::Result SourceFileLease::openInternal(const juce::File& file, std::unique_p
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         BY_HANDLE_FILE_INFORMATION info{};
         if (pin->value == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(pin->value, &info)
-            || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
             return juce::Result::fail("source_lease_parent");
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        {
+            FILE_ATTRIBUTE_TAG_INFO tag{};
+            if (access == Access::strictRead || requestedName != juce::File()
+                || !GetFileInformationByHandleEx(pin->value, FileAttributeTagInfo, &tag, sizeof(tag))
+                || (tag.ReparseTag != IO_REPARSE_TAG_MOUNT_POINT && tag.ReparseTag != IO_REPARSE_TAG_SYMLINK))
+                return juce::Result::fail("source_lease_parent");
+            // Resolve the containing directory only. Pin its physical ancestors and open the
+            // original leaf without following file links. Recheck the selected name against that handle.
+            const auto parent = physicalDirectory(file.getParentDirectory());
+            if (parent == juce::File()) return juce::Result::fail("source_lease_parent");
+            return openInternal(parent.getChildFile(file.getFileName()), output, access, file);
+        }
         lease->impl->parents.push_back(std::move(pin));
     }
     lease->impl->file.value = CreateFileW(files::nativePath(file).toWideCharPointer(), GENERIC_READ | (write ? GENERIC_WRITE | DELETE : 0),
@@ -122,13 +160,18 @@ juce::Result SourceFileLease::openInternal(const juce::File& file, std::unique_p
     lease->impl->writable = write;
     lease->impl->replacementSource = replacementSource;
     auto facts = std::make_shared<SourceFileWitness>();
-    const auto status = observe(lease->impl->file.value, file, *facts);
+    const auto status = observe(lease->impl->file.value, requestedName == juce::File() ? file : requestedName, *facts);
     if (status.failed()) return status;
     lease->facts = std::move(facts);
+    if (requestedName != juce::File())
+    {
+        lease->impl->resolvedParent = file.getParentDirectory();
+        if (auto checked = lease->recheck(); checked.failed()) return checked;
+    }
     output = std::move(lease);
     return juce::Result::ok();
 #else
-    juce::ignoreUnused(output, write, replacementSource);
+    juce::ignoreUnused(output, access, requestedName);
     return juce::Result::fail("source_lease_platform_unsupported");
 #endif
 }
@@ -136,7 +179,7 @@ catch (...) { return juce::Result::fail("source_lease_exception"); }
 juce::Result SourceFileLease::openReplacementSource(const SourceFileWitness& expected, std::shared_ptr<SourceFileLease>& output)
 {
     std::unique_ptr<SourceFileLease> candidate;
-    const auto opened = openInternal(expected.file, candidate, false, true);
+    const auto opened = openInternal(expected.file, candidate, Access::replacementRead);
     if (opened.failed()) return opened;
     if (!candidate->witness()->sameFileVersion(expected)) return juce::Result::fail("save_source_version_changed");
     output = std::move(candidate);
@@ -227,7 +270,8 @@ juce::Result SourceFileLease::publishTo(const juce::File& target) try
         return juce::Result::fail("save_publication_target");
     const auto checked = recheck();
     if (checked.failed()) return checked;
-    const auto path = files::nativePath(target);
+    const auto path = files::nativePath(impl->resolvedParent == juce::File() ? target
+                                          : impl->resolvedParent.getChildFile(target.getFileName()));
     const auto wide = path.toWideCharPointer();
     const auto length = std::wcslen(wide) * sizeof(wchar_t);
     std::vector<unsigned char> storage(sizeof(FILE_RENAME_INFO) + length);

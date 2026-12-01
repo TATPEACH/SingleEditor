@@ -57,7 +57,7 @@ Status RecoveryOwnerLifecycle::cancelSavedQueue(const SingleTrackDocument& docum
     return producer.writer->cancelAfterSaved([target] (std::shared_ptr<void>& guard) -> Status
     {
         std::unique_ptr<media::SourceFileLease> lease;
-        const auto opened = media::SourceFileLease::open(target->file, lease);
+        const auto opened = media::SourceFileLease::openDocumentFile(target->file, lease);
         if (opened.failed() || !lease->witness()->sameFileVersion(*target))
             return { Error::sourceConflict, "cancellation_saved_target_changed" };
         guard = std::shared_ptr<media::SourceFileLease>(std::move(lease));
@@ -72,7 +72,7 @@ Status RecoveryOwnerLifecycle::retireSaved(RecoveryStore& store, const SafeHead&
     if (store.rootDirectory() != saved.root || store.ownerId() != saved.owner || head != saved.head)
         return { Error::staleHead, "retirement_owner_scope" };
     std::unique_ptr<media::SourceFileLease> target;
-    const auto opened = media::SourceFileLease::open(saved.target->file, target);
+    const auto opened = media::SourceFileLease::openDocumentFile(saved.target->file, target);
     if (opened.failed() || !target->witness()->sameFileVersion(*saved.target))
         return { Error::sourceConflict, "retirement_saved_target_changed" };
     auto* facts = new juce::DynamicObject();

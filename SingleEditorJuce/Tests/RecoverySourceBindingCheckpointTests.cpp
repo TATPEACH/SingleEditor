@@ -9,10 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#if JUCE_WINDOWS
- #include <windows.h>
- #include <winioctl.h>
-#endif
+#include "WindowsTestJunction.h"
 
 namespace
 {
@@ -54,31 +51,6 @@ void restoreWriteTime(const juce::File& file, int64_t ticks)
     juce::ignoreUnused(file, ticks);
 #endif
 }
-#if JUCE_WINDOWS
-void installOwnedJunction(const juce::File& link, const juce::File& target, const juce::File& root)
-{
-    require(link.isAChildOf(root) && target.isAChildOf(root) && link.createDirectory().wasOk() && target.createDirectory().wasOk(),
-        "source-junction fixture stays inside owned UUID root");
-    const auto substitute = juce::String("\\??\\") + target.getFullPathName();
-    const auto display = target.getFullPathName();
-    const auto substituteBytes = static_cast<USHORT>(substitute.length() * 2), displayBytes = static_cast<USHORT>(display.length() * 2);
-    juce::MemoryBlock buffer(static_cast<size_t>(20 + substituteBytes + displayBytes), true);
-    auto* raw = static_cast<unsigned char*>(buffer.getData());
-    const ULONG tag = IO_REPARSE_TAG_MOUNT_POINT;
-    const USHORT length = static_cast<USHORT>(12 + substituteBytes + displayBytes), displayOffset = static_cast<USHORT>(substituteBytes + 2);
-    std::memcpy(raw, &tag, 4); std::memcpy(raw + 4, &length, 2);
-    std::memcpy(raw + 10, &substituteBytes, 2); std::memcpy(raw + 12, &displayOffset, 2); std::memcpy(raw + 14, &displayBytes, 2);
-    std::memcpy(raw + 16, substitute.toWideCharPointer(), substituteBytes);
-    std::memcpy(raw + 16 + displayOffset, display.toWideCharPointer(), displayBytes);
-    const auto handle = CreateFileW(link.getFullPathName().toWideCharPointer(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    require(handle != INVALID_HANDLE_VALUE, "open only owned junction directory");
-    DWORD returned = 0;
-    const auto installed = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer.getData(), static_cast<DWORD>(buffer.getSize()), nullptr, 0, &returned, nullptr);
-    CloseHandle(handle);
-    require(installed != FALSE, "install actual source-observation junction fixture");
-}
-#endif
 }
 
 void runRecoverySourceBindingCheckpointTests(const Snapshot& original, const juce::File& root, AudioGraphLimits limits)
@@ -389,7 +361,7 @@ void runRecoverySourceBindingCheckpointTests(const Snapshot& original, const juc
     require(!absent.observation.exists && !absentBranch.exists(), "metadata observation does not activate missing directories");
 #if JUCE_WINDOWS
     const auto link = root.getChildFile("source-observer-junction"), target = root.getChildFile("source-observer-target");
-    installOwnedJunction(link, target, root);
+    require(target.createDirectory().wasOk() && test::createOwnedJunction(link, target, root), "install actual source-observation junction fixture");
     require(wave.copyFileTo(target.getChildFile("existing.wav")), "place only an owned file behind test junction");
     const auto linkedExisting = RecoverySourceIdentity::observe(link.getChildFile("existing.wav"));
     const auto linkedMissing = RecoverySourceIdentity::observe(link.getChildFile("missing.wav"));

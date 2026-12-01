@@ -55,6 +55,10 @@ class SourceFileLease final
 public:
     ~SourceFileLease();
     static juce::Result open(const juce::File&, std::unique_ptr<SourceFileLease>&);
+    // User-selected audio may live in a linked library directory. Keep its displayed name
+    // in the witness, and use ioFile() for I/O against the pinned physical directory.
+    static juce::Result openDocumentFile(const juce::File&, std::unique_ptr<SourceFileLease>&);
+    juce::File ioFile() const;
     // Explicit save-worker path for an already rendered sibling staging file.
     // The held object is flushed and renamed by handle without reopening its
     // mutable staging path. Ordinary reader admission never requests write access.
@@ -74,7 +78,9 @@ private:
     friend struct SourceFileWitness;
     bool protectsInput(const SourceFileWitness&) const noexcept;
     SourceFileLease();
-    static juce::Result openInternal(const juce::File&, std::unique_ptr<SourceFileLease>&, bool write, bool replacementSource = false);
+    enum class Access { strictRead, documentRead, stagedWrite, replacementRead };
+    static juce::Result openInternal(const juce::File&, std::unique_ptr<SourceFileLease>&, Access,
+                                     const juce::File& requestedName = {});
     class RetainedStream;
     int readAt(int64_t position, void* destination, int bytes) const;
     struct Impl;

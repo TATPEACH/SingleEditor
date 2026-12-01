@@ -248,7 +248,7 @@ Status RecoveryAudioGraph::capture(const SingleTrackDocument::CommittedStateSnap
                     if (!lease)
                     {
                         std::unique_ptr<media::SourceFileLease> openedLease;
-                        const auto opened = media::SourceFileLease::open(witness->file, openedLease);
+                        const auto opened = media::SourceFileLease::openDocumentFile(witness->file, openedLease);
                         if (opened.failed()) return { Error::resourceOrEnvironmentFault, opened.getErrorMessage() };
                         if (!openedLease->witness()->sameFileVersion(*witness))
                             return { Error::sourceConflict, "audio_source_identity_changed" };
@@ -386,11 +386,11 @@ Status RecoveryAudioGraph::capture(const SingleTrackDocument::CommittedStateSnap
                 else
                 {
                     std::unique_ptr<media::SourceFileLease> openedLease;
-                    const auto leased = media::SourceFileLease::open(witness.file, openedLease);
+                    const auto leased = media::SourceFileLease::openDocumentFile(witness.file, openedLease);
                     if (leased.failed()) return { Error::resourceOrEnvironmentFault, leased.getErrorMessage() };
                     if (!openedLease->witness()->sameFileVersion(witness)) return { Error::sourceConflict, "audio_source_identity_changed" };
                     sourceLease = std::move(openedLease);
-                    independent = SingleTrackDocument::createReaderForFile(witness.file);
+                    independent = SingleTrackDocument::createReaderForFile(sourceLease->ioFile());
                 }
                 ++candidate.work.sourceDecodersOpened;
                 if (!independent || independent->sampleRate != info.sampleRate || independent->numChannels != static_cast<unsigned int>(info.numChannels)

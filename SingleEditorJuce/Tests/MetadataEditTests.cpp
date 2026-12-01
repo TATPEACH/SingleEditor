@@ -1,5 +1,7 @@
 #include "Document/SingleTrackDocument.h"
 #include "Metadata/AudioFileMetadata.h"
+#include "Recovery/RecoveryAudioGraph.h"
+#include "WindowsTestJunction.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -225,6 +227,51 @@ void exercise(const juce::File& folder, bool aiff, bool floating)
     }
     std::cout << stem << ": named cues 4800 / 12000; loop [2400, 14400); audio and vendor chunks preserved\n";
 }
+#if JUCE_WINDOWS
+void exerciseLinkedFolder(const juce::File& folder)
+{
+    const auto root = folder.getChildFile("linked-edit-" + juce::Uuid().toString());
+    const auto first = root.getChildFile("first"), second = root.getChildFile("second");
+    const auto link = root.getChildFile("library");
+    require(first.createDirectory().wasOk() && second.createDirectory().wasOk(), "Create two private sample libraries");
+    juce::ScopeGuard removeScratch([&]
+    {
+        if (root.getParentDirectory() == folder && !root.isSymbolicLink() && !link.exists() && !link.isSymbolicLink())
+            root.deleteRecursively();
+    });
+    require(test::createOwnedJunction(link, first, root), "Link the first sample library");
+    juce::ScopeGuard removeLink([&] { RemoveDirectoryW(link.getFullPathName().toWideCharPointer()); });
+    exercise(link, false, false);
+
+    const auto alias = link.getChildFile("wwise-edited.wav");
+    const auto alternative = second.getChildFile(alias.getFileName());
+    require(alias.copyFileTo(alternative), "Put a matching sample in the second library");
+    SingleTrackDocument doc;
+    require(doc.loadFile(alias), "Load WAV through library link");
+    std::shared_ptr<const Source> source;
+    check(doc.openEditableMetadata(source));
+    auto values = fromFacts(*source, doc.getState()->info.metadata);
+    check(values.putCue(source->format, {}, 20000, "Pending", 48000));
+    check(doc.editFileMetadata(doc.getState(), source, values));
+    {
+        const auto committed = doc.captureCommittedState(doc.getMediaIdentity().document);
+        recovery::CapturedAudioGraph graph;
+        require(committed.has_value(), "Capture the edited document");
+        const auto captured = recovery::RecoveryAudioGraph::capture(*committed, {}, graph);
+        require(captured && graph.work.sourceDecodersOpened == 1, "Protect the linked audio in recovery: " + captured.code);
+    }
+    auto snapshot = doc.createSaveSnapshot(alias, SingleTrackDocument::SaveIntent::checkpoint);
+    juce::MemoryBlock before;
+    require(alternative.loadFileAsData(before), "Read the second sample before changing the link");
+    require(RemoveDirectoryW(link.getFullPathName().toWideCharPointer()) && test::createOwnedJunction(link, second, root),
+            "Point the library link at the second folder before saving");
+    auto result = SingleTrackDocument::writeSaveSnapshot(snapshot);
+    juce::MemoryBlock after;
+    require(!result.succeeded && doc.hasUnsavedChanges() && alternative.loadFileAsData(after) && after == before,
+            "A changed library link must not overwrite a different file");
+    std::cout << "Linked sample library: metadata round trip and changed-target refusal passed\n";
+}
+#endif
 }
 
 int runMetadataEditTests(const juce::File& folder)
@@ -235,6 +282,9 @@ int runMetadataEditTests(const juce::File& folder)
         exercise(folder, false, false);
         exercise(folder, false, true);
         exercise(folder, true, false);
+#if JUCE_WINDOWS
+        exerciseLinkedFolder(folder);
+#endif
         return 0;
     }
     catch (const std::exception& e)
