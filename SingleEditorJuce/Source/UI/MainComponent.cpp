@@ -27,6 +27,7 @@
 #include "UI/LookAndFeel/ModernAppleLookAndFeel.h"
 #include "UI/Renderer/RendererVisualStyle.h"
 #include "UI/Components/ModernTransportLayout.h"
+#include "App/WindowsWindowShell.h"
 #include "UI/Components/TimelineMarkersComponent.h"
 #include "UI/Workspace/WorkspaceCanvasAuthority.h"
 #include "UI/Workspace/WorkspaceModuleRuntimePolicy.h"
@@ -1029,7 +1030,6 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
       saveCoordinator(documentToUse),
       titleBar(hostWindowToUse),
       actionBar(18.0f),
-      footerBar(16.0f),
       selectionPopup(14.0f),
       actionDragZone(hostWindowToUse),
       waveformView(audioEngine, document, waveformModel),
@@ -1073,13 +1073,8 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
         dispatchGuiCommand(commandIds::close, GuiCommandSource::toolbar, "title-bar");
     };
     addAndMakeVisible(actionBar);
-    addAndMakeVisible(footerBar);
     actionBar.getProperties().set("fillAlpha", 0.0);
     actionBar.getProperties().set("shadowAlpha", 0.0);
-    footerBar.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::mutedSurface().getARGB()));
-    footerBar.getProperties().set("fillAlpha", 0.98);
-    footerBar.getProperties().set("shadowAlpha", 0.0);
-    footerBar.getProperties().set("skinRole", "statusBar");
     addChildComponent(selectionPopup);
     addAndMakeVisible(actionDragZone);
     selectionPopup.setInterceptsMouseClicks(!RendererVisualStyle::isClassic(), true);
@@ -1107,7 +1102,7 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
                     || !safe->coreLifecycle.isCoreReady(generation) || safe->deferChromeForStartup)
                     return;
                 safe->refreshTransportReadout();
-                safe->refreshFooterReadout();
+                safe->refreshTimelineMarkers();
             });
         }
     };
@@ -1626,10 +1621,24 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
     monitorSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     monitorSlider.setRange(0.0, 100.0, 1.0);
     monitorSlider.setValue(100.0, juce::dontSendNotification);
+    monitorSlider.setTitle("Monitor level");
+    monitorSlider.setTooltip("Monitor level");
+    monitorSlider.setTextValueSuffix("%");
+    monitorSlider.onDragStart = [this]
+    {
+        monitorGestureActive = true;
+        monitorLabel.setText(monitorSlider.getTextFromValue(monitorSlider.getValue()), juce::dontSendNotification);
+    };
+    monitorSlider.onDragEnd = [this]
+    {
+        monitorGestureActive = false;
+        monitorLabel.setText("Monitor", juce::dontSendNotification);
+    };
     monitorSlider.onValueChange = [this]
     {
         audioEngine.setMonitorGainLinear(static_cast<float>(monitorSlider.getValue() / 100.0));
-        refreshFooterReadout();
+        if (monitorGestureActive)
+            monitorLabel.setText(monitorSlider.getTextFromValue(monitorSlider.getValue()), juce::dontSendNotification);
         requestSessionSettingsPersist();
     };
 
@@ -1644,7 +1653,7 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
         if (meterBridge) meterBridge->setMeterMode(mode);
         if (auto* outputMeterPanel = getOutputMeterPanel())
             outputMeterPanel->setMeterMode(mode);
-        refreshFooterReadout();
+        refreshTimelineMarkers();
         peakLabel.setText(formatMeterReadout(static_cast<AudioEngine::MeterMode>(meterModeBox.getSelectedId()), audioEngine),
                           juce::dontSendNotification);
         requestSessionSettingsPersist();
@@ -1657,11 +1666,7 @@ MainComponent::MainComponent(juce::ResizableWindow& hostWindowToUse,
                          "including silent channels; Output shows RMS max for the loudest channel. "
                          "LUFS: global momentary loudness.");
 
-    addAndMakeVisible(footerLeftLabel);
-    configureLabel(footerLeftLabel, 12.0f, juce::Justification::centredLeft, ModernAppleLookAndFeel::secondaryText().withAlpha(0.92f));
 
-    addAndMakeVisible(footerRightLabel);
-    configureLabel(footerRightLabel, 12.0f, juce::Justification::centredRight, ModernAppleLookAndFeel::primaryText().withAlpha(0.82f));
 
     waveformView.onVisualContentChanged = [this]
     {
@@ -3044,7 +3049,6 @@ void MainComponent::lookAndFeelChanged()
     lightThemeButton.setToggleState(!RendererVisualStyle::isNight(), juce::dontSendNotification);
     nightThemeButton.setToggleState(RendererVisualStyle::isNight(), juce::dontSendNotification);
     nightThemeButton.setEnabled(SkinStyle::supportsNight(SkinStyle::active()));
-    footerBar.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::mutedSurface().getARGB()));
     selectionPopup.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::elevatedPanelBackground().getARGB()));
     if (bnkControls)
         bnkControls->surface.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::panelBackground().getARGB()));
@@ -3057,8 +3061,6 @@ void MainComponent::lookAndFeelChanged()
             label->setColour(juce::Label::textColourId, ModernAppleLookAndFeel::secondaryText());
     transportStatusLabel.setColour(juce::Label::textColourId, ModernAppleLookAndFeel::accentBlue());
     peakLabel.setColour(juce::Label::textColourId, ModernAppleLookAndFeel::accentOrange());
-    footerLeftLabel.setColour(juce::Label::textColourId, ModernAppleLookAndFeel::secondaryText().withAlpha(0.92f));
-    footerRightLabel.setColour(juce::Label::textColourId, ModernAppleLookAndFeel::primaryText().withAlpha(0.82f));
 }
 
 void MainComponent::applyChromePresentation(bool relayoutNow)
@@ -3069,8 +3071,6 @@ void MainComponent::applyChromePresentation(bool relayoutNow)
     actionBar.getProperties().set("fillAlpha", deferChromeForStartup ? 0.96 : (RendererVisualStyle::isClassic() ? 0.0 : 1.0));
     actionBar.getProperties().set("shadowAlpha", deferChromeForStartup ? 0.012 : 0.0);
     actionBar.getProperties().set("glassChrome", !deferChromeForStartup && !RendererVisualStyle::isClassic());
-    footerBar.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::mutedSurface().getARGB()));
-    footerBar.getProperties().set("fillAlpha", deferChromeForStartup ? 0.0 : 0.98);
     selectionPopup.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::elevatedPanelBackground().getARGB()));
     if (bnkControls)
         bnkControls->surface.getProperties().set("fillColour", static_cast<int64_t>(ModernAppleLookAndFeel::panelBackground().getARGB()));
@@ -3092,16 +3092,12 @@ void MainComponent::applyChromePresentation(bool relayoutNow)
     nightThemeButton.setToggleState(RendererVisualStyle::isNight(), juce::dontSendNotification);
     nightThemeButton.setEnabled(SkinStyle::supportsNight(SkinStyle::active()));
     transportStatusLabel.setModernPresentation(showExtendedChrome && !RendererVisualStyle::isClassic());
-    for (auto* label : { &engineStatusLabel, &footerLeftLabel, &footerRightLabel })
-        label->setModernPresentation(showExtendedChrome && !RendererVisualStyle::isClassic());
+    engineStatusLabel.setModernPresentation(showExtendedChrome && !RendererVisualStyle::isClassic());
     generalSceneButton.setEnabled(workspaceModuleHost != nullptr);
     simpleViewButton.setEnabled(workspaceModuleHost != nullptr);
     generalSceneButton.setToggleState(!modernSimpleView, juce::dontSendNotification);
     simpleViewButton.setToggleState(modernSimpleView, juce::dontSendNotification);
     titleBar.setVisible(showExtendedChrome && !hostProvidesTitleBar);
-    footerBar.setVisible(showExtendedChrome);
-    footerLeftLabel.setVisible(showExtendedChrome);
-    footerRightLabel.setVisible(showExtendedChrome);
     // Playlist and Metadata have no fixed-sidebar presentation after startup.
     // Until the workspace host exists they stay absent instead of reviving a
     // second, incompatible layout system.
@@ -3206,7 +3202,6 @@ void MainComponent::promoteDeferredChromeIfNeeded(int delayMs)
     ensureAmbisonicFieldPanelIfNeeded();
     applyChromePresentation();
     refreshTransportReadout();
-    refreshFooterReadout();
     notifyStartupRendererReadyIfNeeded(coreLifecycle.isCoreReady(activeDocumentGeneration));
 }
 
@@ -3472,7 +3467,6 @@ void MainComponent::ensureWorkspaceModuleHost()
                     {
                         waveformView.seekToTime(seconds);
                         refreshTransportReadout();
-                        refreshFooterReadout();
                     }
                 };
                 return panel;
@@ -3766,29 +3760,24 @@ void MainComponent::ensureWorkspaceModuleHost()
                            && workspaceRestore.status != WorkspaceRestoreStatus::futureSchema;
     if (workspaceRestore.status == WorkspaceRestoreStatus::corrupt)
     {
-        engineStatusLabel.setText("Workspace preset is corrupt; using the safe default layout.",
-                                  juce::dontSendNotification);
+        setEngineStatus("Workspace preset is corrupt; using the safe default layout.");
     }
     else if (workspaceRestore.status == WorkspaceRestoreStatus::futureSchema)
     {
-        engineStatusLabel.setText("Workspace preset is from a newer version; preserved read-only.",
-                                  juce::dontSendNotification);
+        setEngineStatus("Workspace preset is from a newer version; preserved read-only.");
     }
     else if (workspaceRestore.status == WorkspaceRestoreStatus::repairedLegacyOverlap)
     {
-        engineStatusLabel.setText("Legacy workspace overlap repaired; the filled layout will be saved.",
-                                  juce::dontSendNotification);
+        setEngineStatus("Legacy workspace overlap repaired; the filled layout will be saved.");
     }
     else if (workspacePresetCatalogRestoreStatus == WorkspacePresetCatalogRestoreStatus::corrupt)
     {
-        engineStatusLabel.setText("Workspace preset catalog is corrupt; preserved read-only.",
-                                  juce::dontSendNotification);
+        setEngineStatus("Workspace preset catalog is corrupt; preserved read-only.");
     }
     else if (workspacePresetCatalogRestoreStatus
              == WorkspacePresetCatalogRestoreStatus::futureSchema)
     {
-        engineStatusLabel.setText("Workspace preset catalog is from a newer version; preserved read-only.",
-                                  juce::dontSendNotification);
+        setEngineStatus("Workspace preset catalog is from a newer version; preserved read-only.");
     }
     workspaceModuleHost->onLayoutChanged = [this]
     {
@@ -3939,7 +3928,9 @@ void MainComponent::resized()
     auto bounds = getLocalBounds();
     if (modernSimpleView && !deferChromeForStartup && workspaceModuleHost != nullptr)
     {
-        const auto content = bounds.reduced(ModernAppleLookAndFeel::outerPadding());
+        auto content = bounds.reduced(ModernAppleLookAndFeel::outerPadding());
+        engineStatusLabel.setVisible(showWorkspaceNotice);
+        if (showWorkspaceNotice) engineStatusLabel.setBounds(content.removeFromTop(22));
         workspaceModuleHost->setBounds(content);
         waveformView.setBounds(workspaceModuleHost->getCoreBounds().translated(content.getX(), content.getY()));
         updateCenterViewVisibility();
@@ -3970,6 +3961,7 @@ void MainComponent::resized()
 
         auto headerContent = headerBounds.reduced(18, 12);
         auto topRow = headerContent.removeFromTop(30);
+        if (WindowsWindowShell::sharesTransportRow(hostWindow)) topRow.removeFromRight(WindowsWindowShell::captionButtonSpace);
         headerContent.removeFromTop(6);
         auto bottomRow = headerContent.removeFromTop(20);
 
@@ -4000,7 +3992,6 @@ void MainComponent::resized()
         bottomRow.removeFromLeft(12);
         transportStatusLabel.setBounds(bottomRow);
 
-        footerBar.setBounds({});
         actionDragZone.setBounds({});
         if (playlistSidebar) playlistSidebar->setBounds({});
         if (metadataSidebar) metadataSidebar->setBounds({});
@@ -4029,7 +4020,8 @@ void MainComponent::resized()
 
     if (!RendererVisualStyle::isClassic())
     {
-        const auto layout = ModernTransportLayout::calculate(content.getWidth());
+        const int captionInset = WindowsWindowShell::sharesTransportRow(hostWindow) ? WindowsWindowShell::captionButtonSpace : 0;
+        const auto layout = ModernTransportLayout::calculate(content.getWidth(), captionInset);
         const auto actionBounds = content.removeFromTop(layout.height);
         actionBar.setBounds(actionBounds);
         auto place = [&] (juce::Component& component, juce::Rectangle<int> local)
@@ -4056,6 +4048,16 @@ void MainComponent::resized()
             truePeakLimiterButton->setVisible(false);
             truePeakLimiterButton->setBounds({});
         }
+        auto drag = layout.drag;
+        engineStatusLabel.setVisible(showWorkspaceNotice);
+        if (showWorkspaceNotice)
+        {
+            if (drag.getWidth() >= 310)
+                place(engineStatusLabel, drag.removeFromLeft(juce::jmin(440, drag.getWidth() - 50)).reduced(6, 0));
+            else
+                engineStatusLabel.setBounds(content.removeFromTop(22).reduced(8, 0));
+        }
+        place(actionDragZone, drag);
         place(openButton, layout.open);
         place(toolbarMoreButton, layout.more);
         place(generalSceneButton, layout.generalScene);
@@ -4184,27 +4186,6 @@ void MainComponent::resized()
     }
 
     content.removeFromTop(6);
-    auto footerBounds = content.removeFromBottom(RendererVisualStyle::isClassic()
-        ? ModernAppleLookAndFeel::bottomBarHeight() + 8 : ModernStatusLayout::height);
-    footerBar.setBounds(footerBounds);
-
-    auto footerContent = footerBounds.reduced(16, 4);
-    if (!RendererVisualStyle::isClassic())
-    {
-        // Status may contain a failed save, read-only source or corrupt preset.
-        // It must survive the compact toolbar, not disappear into overflow.
-        const auto layout = ModernStatusLayout::calculate(footerBounds.getWidth());
-        footerLeftLabel.setBounds(layout.file.translated(footerBounds.getX(), footerBounds.getY()));
-        engineStatusLabel.setBounds(layout.status.translated(footerBounds.getX(), footerBounds.getY()));
-        footerRightLabel.setBounds(layout.details.translated(footerBounds.getX(), footerBounds.getY()));
-    }
-    else
-    {
-        footerLeftLabel.setBounds(footerContent.removeFromLeft(820));
-        footerRightLabel.setBounds(footerContent);
-    }
-
-    content.removeFromBottom(10);
     playlistResizeHandle.setVisible(false);
     metadataResizeHandle.setVisible(false);
     playlistResizeHandle.setBounds({});
@@ -4378,8 +4359,13 @@ void MainComponent::setModernSimpleView(bool enabled)
 
 juce::Component::WindowControlKind MainComponent::findControlAtPoint(juce::Point<float> point) const
 {
-    return modernSimpleView ? waveformView.findControlAtPoint(waveformView.getLocalPoint(this, point))
-                            : WindowControlKind::client;
+    if (modernSimpleView)
+        return waveformView.findControlAtPoint(waveformView.getLocalPoint(this, point));
+    if (WindowsWindowShell::sharesTransportRow(hostWindow)
+        && (actionDragZone.getBounds().toFloat().contains(point)
+            || point.y < static_cast<float>(actionBar.getY())))
+        return WindowControlKind::caption;
+    return WindowControlKind::client;
 }
 
 void MainComponent::registerWorkspaceCommandProvider()
@@ -4736,7 +4722,7 @@ GuiCommandResult MainComponent::performCoreCommand(
     {
         document.resetEnvelope();
         waveformView.refreshNow();
-        refreshFooterReadout();
+        refreshTimelineMarkers();
         updateTransportAvailability();
     }
     else if (commandId == commandIds::previousPlaylist)
@@ -4792,27 +4778,26 @@ GuiCommandResult MainComponent::performCoreCommand(
         audioEngine.stepByFrames(commandId == commandIds::previousFrame ? -1 : 1);
         waveformView.refreshNow();
         refreshTransportReadout();
-        refreshFooterReadout();
     }
     else if (commandId == commandIds::returnToStart)
     {
         const auto enabled = !audioEngine.shouldReturnToPlayStartOnStop();
         audioEngine.setReturnToPlayStartOnStop(enabled);
         returnToStartButton.setToggleState(enabled, juce::dontSendNotification);
-        refreshFooterReadout();
+        refreshTimelineMarkers();
     }
     else if (commandId == commandIds::loop)
     {
         const auto enabled = !audioEngine.isLoopEnabled();
         audioEngine.setLoopEnabled(enabled);
         loopButton.setToggleState(enabled, juce::dontSendNotification);
-        refreshFooterReadout();
+        refreshTimelineMarkers();
     }
     else if (commandId == commandIds::autoPlay)
     {
         autoPlayButton.setToggleState(!autoPlayButton.getToggleState(), juce::dontSendNotification);
         persistSessionSettings();
-        refreshFooterReadout();
+        refreshTimelineMarkers();
     }
     else if (commandId == commandIds::waveform || commandId == commandIds::spectral)
     {
@@ -5206,7 +5191,7 @@ void MainComponent::reportCommandResult(const GuiCommandResult& result)
 {
     if (result.succeeded() || result.feedback.empty())
         return;
-    engineStatusLabel.setText(juce::String::fromUTF8(result.feedback.c_str()), juce::dontSendNotification);
+    setEngineStatus(juce::String::fromUTF8(result.feedback.c_str()));
 }
 
 void MainComponent::showCommandPalette()
@@ -5802,7 +5787,7 @@ void MainComponent::showRecentFilesMenu()
                                workspaceSession.clearRecentFiles();
                                persistSessionSettings();
                                recentButton.setEnabled(false);
-                               engineStatusLabel.setText("Recent file list cleared.", juce::dontSendNotification);
+                               setEngineStatus("Recent file list cleared.");
                            }
                        });
 }
@@ -6077,8 +6062,7 @@ void MainComponent::attachBnkProjectRoot()
                                  }
 
                                  workspaceSession.setMappedBnkProjectRoot(bankFile, chosenDirectory);
-                                 engineStatusLabel.setText("Attached Wwise project root: " + chosenDirectory.getFileName(),
-                                                           juce::dontSendNotification);
+                                 setEngineStatus("Attached Wwise project root: " + chosenDirectory.getFileName());
             beginBnkOpen(bankFile, BnkOpenRequest::Capability::sidecar);
                                  restoreFocusReturnToken(focusToken);
                              });
@@ -6390,7 +6374,6 @@ void MainComponent::requestPlaylistActivation(int index)
             audioEngine.play();
             waveformView.refreshNow();
             refreshTransportReadout();
-            refreshFooterReadout();
         }
         return;
     }
@@ -6468,7 +6451,6 @@ bool MainComponent::finishReusedAudioLoad(const juce::File& file, bool shouldAut
         audioEngine.seekToSeconds(0.0);
         audioEngine.play();
         refreshTransportReadout();
-        refreshFooterReadout();
     }
     return true;
 }
@@ -7603,7 +7585,6 @@ void MainComponent::completeAsyncLoad(int64_t loadToken,
         audioEngine.seekToSeconds(0.0);
         audioEngine.play();
         refreshTransportReadout();
-        refreshFooterReadout();
     }
     pendingAutoPlayOnLoad = false;
     pendingAutoPlayFile = {};
@@ -8150,13 +8131,26 @@ void MainComponent::chooseSaveTarget(SingleTrackDocument::SaveIntent intent,
                                });
 }
 
+void MainComponent::setEngineStatus(const juce::String& text, bool showNotice)
+{
+    engineStatusLabel.setText(text, juce::dontSendNotification);
+    engineStatusLabel.setTooltip(text);
+    const bool visible = showNotice && text.isNotEmpty();
+    if (showWorkspaceNotice != visible)
+    {
+        showWorkspaceNotice = visible;
+        if (!deferChromeForStartup && !RendererVisualStyle::isClassic() && getWidth() > 0)
+            resized();
+    }
+}
+
 void MainComponent::setDocumentOperationStatus(juce::String message)
 {
     documentOperationStatus = std::move(message);
     documentOperationStatusGeneration = activeDocumentGeneration.value;
     const auto state = document.getState();
     documentOperationStatusChangeGeneration = state != nullptr ? state->changeGeneration : 0;
-    engineStatusLabel.setText(documentOperationStatus, juce::dontSendNotification);
+    setEngineStatus(documentOperationStatus);
 }
 
 void MainComponent::refreshUiState()
@@ -8179,6 +8173,7 @@ void MainComponent::refreshUiState()
                                                            : (pendingLoadLabel.isNotEmpty()
                                                                   ? pendingLoadLabel
                                                                   : juce::String("Opening audio..."));
+        waveformView.setDocumentHeading(loadingFileName);
         filePillLabel.setText(previewInfo.isValid() ? previewInfo.file.getFileName()
                                                     : "Loading " + pendingLoadLabel + "...",
                               juce::dontSendNotification);
@@ -8187,10 +8182,9 @@ void MainComponent::refreshUiState()
             titleBar.setSubtitle(hasProgressiveWaveformPending()
                                    ? "Playback ready, extending waveform in the background"
                                    : "Playback ready");
-            engineStatusLabel.setText(hasProgressiveWaveformPending()
+            setEngineStatus(hasProgressiveWaveformPending()
                                           ? "You can already play from 0 s while the waveform tail keeps filling in."
-                                          : "Playback is ready.",
-                                      juce::dontSendNotification);
+                                          : "Playback is ready.");
             waveformView.setLoadingHint(loadingFileName,
                                         hasProgressiveWaveformPending()
                                             ? "Playback is ready. The waveform tail is still filling in."
@@ -8201,10 +8195,9 @@ void MainComponent::refreshUiState()
             titleBar.setSubtitle(hasPreviewWaveform
                                    ? "Waveform preview visible, playback queued from 0 s"
                                    : "Playback queued while the first readable segment is prepared");
-            engineStatusLabel.setText(hasPreviewWaveform
+            setEngineStatus(hasPreviewWaveform
                                           ? "Waveform preview is visible. Playback will start automatically as soon as the audio head is ready."
-                                          : "Playback is queued from 0 s. Starting as soon as the audio head is ready.",
-                                      juce::dontSendNotification);
+                                          : "Playback is queued from 0 s. Starting as soon as the audio head is ready.");
             waveformView.setLoadingHint(loadingFileName,
                                         hasPreviewWaveform
                                             ? "Playback is queued. The waveform tail is still filling in."
@@ -8217,12 +8210,11 @@ void MainComponent::refreshUiState()
                                    : (previewInfo.isValid()
                                           ? "File opened, generating first waveform preview"
                                           : "Preparing editable document state in the background"));
-            engineStatusLabel.setText(hasPreviewWaveform
+            setEngineStatus(hasPreviewWaveform
                                           ? "Preview waveform visible, decoding editable buffer..."
                                           : (previewInfo.isValid()
                                                  ? "File metadata ready, building waveform preview..."
-                                                 : "Loading audio into editor core..."),
-                                      juce::dontSendNotification);
+                                                 : "Loading audio into editor core..."));
             waveformView.setLoadingHint(loadingFileName,
                                         hasPreviewWaveform
                                             ? "Preview waveform is visible. Preparing immediate playback..."
@@ -8232,7 +8224,6 @@ void MainComponent::refreshUiState()
         }
         peakLabel.setText("TP --", juce::dontSendNotification);
         refreshTransportReadout();
-        refreshFooterReadout();
         refreshWindowAndTitle();
         recentButton.setEnabled(workspaceSession.hasRecentFiles());
         updateTransportAvailability();
@@ -8254,6 +8245,7 @@ void MainComponent::refreshUiState()
     const auto bankInfo = bnkDocument.getBankInfo();
     if (bankInfo.isValid())
     {
+        waveformView.setDocumentHeading(bankInfo.file.getFileName());
         filePillLabel.setText(bankInfo.file.getFileName(), juce::dontSendNotification);
         titleBar.setSubtitle(formatBnkDetails(bankInfo));
         auto bankStatus = formatBnkDetails(bankInfo);
@@ -8271,7 +8263,7 @@ void MainComponent::refreshUiState()
                     bankStatus << "  |  " << found->displayName << "  |  " << found->playbackSummary;
             }
         }
-        engineStatusLabel.setText(bankStatus, juce::dontSendNotification);
+        setEngineStatus(bankStatus);
         monitorSlider.setValue(audioEngine.getMonitorGainLinear() * 100.0f, juce::dontSendNotification);
         peakLabel.setText(audioEngine.hasLoadedFile()
                               ? formatMeterReadout(static_cast<AudioEngine::MeterMode>(meterModeBox.getSelectedId()), audioEngine)
@@ -8279,7 +8271,6 @@ void MainComponent::refreshUiState()
                           juce::dontSendNotification);
         recentButton.setEnabled(workspaceSession.hasRecentFiles());
         refreshTransportReadout();
-        refreshFooterReadout();
         refreshWindowAndTitle();
         updateTransportAvailability();
         updateCenterViewVisibility();
@@ -8295,6 +8286,7 @@ void MainComponent::refreshUiState()
     const auto info = document.getFileInfo();
     const auto fileName = info.isValid() ? info.file.getFileName()
         : failedLoadFileName.isNotEmpty() ? "Failed to load " + failedLoadFileName : "No file loaded";
+    waveformView.setDocumentHeading(info.isValid() ? info.file.getFileName() : failedLoadFileName, document.hasUnsavedChanges());
     filePillLabel.setText((document.hasUnsavedChanges() ? "* " : "") + fileName, juce::dontSendNotification);
     titleBar.setSubtitle(info.isValid() ? formatAudioDetails(info) : juce::String());
     if (documentOperationStatus.isNotEmpty())
@@ -8305,11 +8297,11 @@ void MainComponent::refreshUiState()
             || state == nullptr || documentOperationStatusChangeGeneration != state->changeGeneration)
             documentOperationStatus.clear();
     }
-    engineStatusLabel.setText(!info.isValid() && failedLoadFileName.isNotEmpty()
+    setEngineStatus(!info.isValid() && failedLoadFileName.isNotEmpty()
                                  ? failedLoadMessage
                                  : documentOperationStatus.isNotEmpty() ? documentOperationStatus
                                                                        : formatAudioDetails(info),
-                              juce::dontSendNotification);
+                    (!info.isValid() && failedLoadFileName.isNotEmpty()) || documentOperationStatus.isNotEmpty());
     monitorSlider.setValue(audioEngine.getMonitorGainLinear() * 100.0f, juce::dontSendNotification);
     returnToStartButton.setToggleState(audioEngine.shouldReturnToPlayStartOnStop(), juce::dontSendNotification);
     loopButton.setToggleState(audioEngine.isLoopEnabled(), juce::dontSendNotification);
@@ -8317,7 +8309,6 @@ void MainComponent::refreshUiState()
     peakLabel.setText(formatMeterReadout(static_cast<AudioEngine::MeterMode>(meterModeBox.getSelectedId()), audioEngine),
                       juce::dontSendNotification);
     refreshTransportReadout();
-    refreshFooterReadout();
     refreshWindowAndTitle();
     recentButton.setEnabled(workspaceSession.hasRecentFiles());
     updateTransportAvailability();
@@ -8376,7 +8367,6 @@ void MainComponent::requestAudioPlaybackOrQueue()
         audioEngine.play();
         waveformView.refreshNow();
         refreshTransportReadout();
-        refreshFooterReadout();
         return;
     }
 
@@ -8402,7 +8392,6 @@ void MainComponent::toggleAudioPlaybackOrQueue()
         audioEngine.stop();
         waveformView.refreshNow();
         refreshTransportReadout();
-        refreshFooterReadout();
         return;
     }
 
@@ -8492,72 +8481,6 @@ void MainComponent::refreshTransportReadout()
                                     ? formatTimecode(position) : transportText, juce::dontSendNotification);
 }
 
-void MainComponent::refreshFooterReadout()
-{
-    refreshTimelineMarkers();
-    engineStatusLabel.setTooltip(engineStatusLabel.getText());
-    if (loadInProgress && !hasPlayableAudioReady())
-    {
-        footerRightLabel.setModernText({});
-        footerLeftLabel.setText("Selection: --", juce::dontSendNotification);
-        footerRightLabel.setText(pendingAutoPlayOnLoad
-                                     ? "Playback queued from 0 s while the first readable audio segment is prepared"
-                                     : "Background load in progress",
-                                 juce::dontSendNotification);
-        return;
-    }
-
-    if (const auto bankInfo = bnkDocument.getBankInfo(); bankInfo.isValid())
-    {
-        footerRightLabel.setModernText({});
-        auto leftText = "BNK browser ready  |  " + bankInfo.file.getFileName();
-        auto rightText = "Events " + juce::String(bankInfo.eventCount)
-                       + "  |  Media " + juce::String(bankInfo.mediaCount)
-                       + "  |  HIRC " + juce::String(bankInfo.hircObjectCount);
-
-        if (const auto selectedEventId = bnkDocument.getSelectedEventId(); selectedEventId.has_value())
-        {
-            if (const auto state = bnkDocument.getState(); state != nullptr)
-            {
-                const auto found = std::find_if(state->events.begin(),
-                                                state->events.end(),
-                                                [selectedEventId](const BnkDocument::EventDescriptor& event)
-                                                {
-                                                    return event.id == *selectedEventId;
-                                                });
-                if (found != state->events.end())
-                {
-                    leftText << "  |  Event " << found->displayName;
-                    rightText << "  |  " << found->playbackSummary;
-                }
-            }
-        }
-
-        footerLeftLabel.setText(leftText, juce::dontSendNotification);
-        footerRightLabel.setText(rightText, juce::dontSendNotification);
-        return;
-    }
-
-    footerLeftLabel.setText((document.hasUnsavedChanges() ? "Modified  |  " : "")
-                                + (RendererVisualStyle::isClassic() ? formatSelectionRange(currentSelection)
-                                                                   : filePillLabel.getText()),
-                            juce::dontSendNotification);
-
-    auto cursorText = "Cursor: " + formatTimecode(audioEngine.getCurrentPositionSeconds());
-    cursorText += "  |  Start: " + formatTimecode(audioEngine.getPlayStartSeconds());
-    cursorText += "  |  Monitor " + juce::String(monitorSlider.getValue(), 0) + "%";
-    cursorText += "  |  " + formatMeterReadout(static_cast<AudioEngine::MeterMode>(meterModeBox.getSelectedId()), audioEngine);
-    cursorText += document.canUndo() ? "  |  Undo ready" : "  |  Undo --";
-    cursorText += document.canRedo() ? "  |  Redo ready" : "  |  Redo --";
-    if (hasProgressiveWaveformPending())
-        cursorText += "  |  Waveform tail loading";
-    footerRightLabel.setModernText(hasProgressiveWaveformPending()
-        ? "Waveform tail loading"
-        : "Monitor " + juce::String(monitorSlider.getValue(), 0) + "%");
-    footerRightLabel.setText(cursorText, juce::dontSendNotification);
-    footerRightLabel.setTooltip(cursorText);
-}
-
 void MainComponent::refreshWindowAndTitle()
 {
     if (const auto bankInfo = bnkDocument.getBankInfo(); bankInfo.isValid())
@@ -8568,7 +8491,7 @@ void MainComponent::refreshWindowAndTitle()
         return;
     }
 
-    const auto info = audioEngine.getLoadedFileInfo();
+    const auto info = document.getFileInfo();
     const auto dirtyPrefix = document.hasUnsavedChanges() ? "* " : "";
     const auto topTitle = info.isValid() ? dirtyPrefix + info.file.getFileName() : "Single Editor";
     const auto windowTitle = info.isValid() ? topTitle + " - Single Editor" : "Single Editor";
@@ -9105,7 +9028,7 @@ void MainComponent::pollBnkPreview()
                 currentSelection.reset();
                 clearReferenceAudioSuitePreview(true);
                 waveformView.clearSelection(); waveformView.clearSelectionPreviewGain();
-                if (prepared.detail.isNotEmpty()) engineStatusLabel.setText(prepared.detail, juce::dontSendNotification);
+                if (prepared.detail.isNotEmpty()) setEngineStatus(prepared.detail);
                 refreshUiState(); if (metadataSidebar) metadataSidebar->repaint();
                 if (intent.autoPlay) audioEngine.play();
             }
@@ -9251,7 +9174,7 @@ void MainComponent::handleSelectionChanged(std::optional<juce::Range<double>> ne
     if (selectionChanged && truePeakLimiterPreview.isValid())
         updateTruePeakLimiterPreview();
 
-    refreshFooterReadout();
+    refreshTimelineMarkers();
     updateTransportAvailability();
     updateSelectionPopup();
 }
@@ -10489,7 +10412,6 @@ void MainComponent::currentPlaylistIndexChanged(int newIndex)
 void MainComponent::playbackStateChanged(AudioEngine::PlaybackState)
 {
     refreshTransportReadout();
-    refreshFooterReadout();
     updateTransportAvailability();
 }
 
@@ -10595,7 +10517,6 @@ void MainComponent::timerCallback()
         lastDisplayedPosition = current;
         lastDisplayedState = state;
         refreshTransportReadout();
-        refreshFooterReadout();
     }
 
     if (activeTruePeakLimiterPlan != nullptr

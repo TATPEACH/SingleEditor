@@ -55,6 +55,7 @@ public:
     [[nodiscard]] static juce::Colour accentPurple();
     [[nodiscard]] static juce::Colour waveformBlue();
     [[nodiscard]] static juce::Colour waveformCyan();
+    [[nodiscard]] static juce::Colour waveformHeadroom(juce::Colour lane);
     [[nodiscard]] static juce::Colour ghostHoverFill();
     [[nodiscard]] static juce::Colour ghostPressedFill();
     [[nodiscard]] static juce::Colour waveformLaneColour(int index);

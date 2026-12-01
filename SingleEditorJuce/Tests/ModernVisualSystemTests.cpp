@@ -567,7 +567,8 @@ void runModernTransportLayoutTest()
     using singleeditor::ModernTransportLayout;
     for (int width = 640; width <= 2560; ++width)
     {
-        const auto layout = ModernTransportLayout::calculate(width);
+        const int captionInset = width >= 716 ? 116 : 0;
+        const auto layout = ModernTransportLayout::calculate(width, captionInset);
         const juce::Rectangle<int> surface(0, 0, width, layout.height);
         std::vector<juce::Rectangle<int>> controls {
             layout.open, layout.clock, layout.more, layout.undo, layout.redo,
@@ -577,6 +578,9 @@ void runModernTransportLayoutTest()
         controls.insert(controls.end(), layout.transport.begin(), layout.transport.end());
         for (size_t i = 0; i < controls.size(); ++i)
         {
+            require(!controls[i].intersects(layout.drag), "drag space must exclude toolbar controls");
+            if (controls[i].getY() == layout.open.getY())
+                require(controls[i].getRight() <= width - captionInset, "window controls retain their space");
             require(surface.contains(controls[i]) && controls[i].getHeight() == 32
                         && controls[i].getWidth() >= 32,
                     "all transport controls retain a usable size inside width " + std::to_string(width));
@@ -584,16 +588,16 @@ void runModernTransportLayoutTest()
                 require(!controls[i].intersects(controls[j]),
                         "transport/time/meter/monitor groups must not overlap at width " + std::to_string(width));
         }
-        require(layout.clock.getWidth() == 156 && layout.monitor.getWidth() == 96,
+        require(layout.clock.getWidth() == 144 && layout.monitor.getWidth() == 96,
                 "time and monitor retain their reserved widths across the breakpoint at " + std::to_string(width));
         const auto twoRows = layout.open.getY() != layout.monitor.getY();
-        require((twoRows && layout.open.getY() == 10 && surface.getBottom() - layout.monitor.getBottom() == 10)
-                    || (!twoRows && layout.open.getY() == 12 && surface.getBottom() - layout.open.getBottom() == 12),
+        require((twoRows && layout.open.getY() == 5 && surface.getBottom() - layout.monitor.getBottom() == 5)
+                    || (!twoRows && layout.open.getY() == 7 && surface.getBottom() - layout.open.getBottom() == 7),
                 "single and double rows preserve equal top and bottom breathing room");
         require(layout.generalScene.getY() == layout.simpleView.getY()
                     && layout.lightTheme.getY() == layout.nightTheme.getY(),
                 "scene and theme pairs never break across rows");
-        if (width >= 706)
+        if (width - captionInset >= 706)
             require(layout.generalScene.getY() == layout.clock.getY(),
                     "scenes stay beside playback whenever the whole group fits");
     }
@@ -734,66 +738,7 @@ void runModernTransportLayoutTest()
     }
     surface.setLookAndFeel(nullptr);
 
-    ControlSurface statusSurface;
-    statusSurface.setLookAndFeel(&lookAndFeel);
-    singleeditor::ModernStatusLabel file, status, details;
-    const juce::String fullDetails = "Cursor: 00:01:23:14 | Start: 00:00:00:00 | Monitor 100% | TP -120.0 dBTP | Undo -- | Redo --";
-    for (auto* label : { &file, &status, &details })
-    {
-        label->setModernPresentation(true);
-        label->setColour(juce::Label::textColourId, singleeditor::RendererVisualStyle::secondaryText());
-        statusSurface.addAndMakeVisible(*label);
-    }
-    file.setText("Modified | Song.wav", juce::dontSendNotification);
-    details.setJustificationType(juce::Justification::centredRight);
-    details.setText(fullDetails, juce::dontSendNotification);
-    details.setModernText("Monitor 100%");
-    require(details.textForPresentation() == "Monitor 100%"
-                && details.getText() == fullDetails && details.getTooltip() == fullDetails,
-            "concise Modern status keeps complete original source and tooltip text");
-    details.setModernPresentation(false);
-    require(details.textForPresentation() == fullDetails, "startup status retains the original full text");
-    details.setModernPresentation(true);
-    details.setModernText({});
-    require(details.textForPresentation() == fullDetails, "loading/BNK can restore the original status presentation");
-    for (const int width : { 640, 772, 1224, 1672 })
-    {
-        const auto layout = singleeditor::ModernStatusLayout::calculate(width);
-        statusSurface.setSize(width, singleeditor::ModernStatusLayout::height);
-        file.setBounds(layout.file); status.setBounds(layout.status); details.setBounds(layout.details);
-        require(statusSurface.getLocalBounds().contains(layout.file)
-                    && statusSurface.getLocalBounds().contains(layout.status)
-                    && statusSurface.getLocalBounds().contains(layout.details)
-                    && !layout.file.intersects(layout.status) && !layout.status.intersects(layout.details),
-                "status regions remain separate and inside the 28 px native footer");
-        for (const auto compact : { "Monitor 100%", "Waveform tail loading" })
-            require(juce::GlyphArrangement::getStringWidth(singleeditor::ModernTypography::font(11.0f), compact)
-                        <= layout.details.getWidth() - 4,
-                    "current monitor/loading status fits without compressing glyphs");
-        int sample = 0;
-        for (const auto message : { "96.0 kHz / Stereo / 16-bit",
-                                   "Workspace preset is corrupt; using the safe default layout.",
-                                   "Save failed: target is read-only; original audio preserved." })
-        {
-            status.setText(message, juce::dontSendNotification);
-            details.setModernText(sample == 0 ? "Waveform tail loading" : "Monitor 100%");
-            require(status.textForPresentation() == message && status.getTooltip() == message,
-                    "critical statuses are not replaced by the concise transport summary");
-            const auto snapshot = statusSurface.createComponentSnapshot(statusSurface.getLocalBounds(), true, 2.0f);
-            require(snapshot.isValid() && snapshot.getHeight() == 56, "native status labels render at 200 percent");
-            if (output.isNotEmpty())
-            {
-                const auto filePath = juce::File(output).getChildFile(juce::String(singleeditor::RendererVisualStyle::isNight() ? "night-status-" : "light-status-")
-                    + juce::String(width) + "-" + juce::String(sample) + ".png");
-                auto stream = filePath.createOutputStream();
-                require(stream != nullptr && stream->setPosition(0)
-                            && juce::PNGImageFormat().writeImageToStream(snapshot, *stream) && stream->truncate().wasOk(),
-                        "actual status label evidence is written");
-            }
-            ++sample;
-        }
-    }
-    statusSurface.setLookAndFeel(nullptr);
+
 }
 
 void runDeferredIconPreparationTest()

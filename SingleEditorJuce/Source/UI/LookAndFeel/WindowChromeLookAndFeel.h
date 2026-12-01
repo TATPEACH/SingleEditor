@@ -1,4 +1,6 @@
 #pragma once
+#include "App/WindowsWindowShell.h"
+#include "UI/Components/ModernTransportLayout.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "UI/LookAndFeel/ModernTypography.h"
@@ -14,7 +16,7 @@ namespace singleeditor
 class WindowChromeLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    static constexpr int captionHeight = 32;
+    static constexpr int captionHeight = 54;
     explicit WindowChromeLookAndFeel(bool modern = false) : modernPalette(modern) {}
 
     // JUCE resolves unnamed fonts through the default LookAndFeel and keeps the
@@ -66,6 +68,7 @@ public:
                 : kindToUse == juce::DocumentWindow::minimiseButton ? "Minimize window"
                 : "Maximize or restore window"), kind(kindToUse), modernPalette(modern)
         {
+            setAlwaysOnTop(true);
             setTitle(getName());
             setComponentID(kind == juce::DocumentWindow::closeButton ? "application.close"
                 : kind == juce::DocumentWindow::minimiseButton ? "application.window.minimize"
@@ -119,9 +122,20 @@ public:
         return new CaptionButton(type, modernPalette);
     }
 
-    void positionDocumentWindowButtons(juce::DocumentWindow&, int x, int y, int width, int height,
+    void positionDocumentWindowButtons(juce::DocumentWindow& window, int x, int y, int width, int height,
         juce::Button* minimise, juce::Button* maximise, juce::Button* close, bool onLeft) override
     {
+        if (window.getProperties().getWithDefault("se.workspaceCaption", false))
+        {
+            const bool shared = WindowsWindowShell::sharesTransportRow(window);
+            if (shared)
+            {
+                const int padding = modernPalette ? RendererVisualStyle::outerPadding() : 10;
+                const int usableWidth = width - 2 * padding - WindowsWindowShell::captionButtonSpace;
+                y += padding + ModernTransportLayout::firstRowTop(usableWidth);
+            }
+            height = juce::jmin(height, shared ? 32 : WindowsWindowShell::compactCaptionHeight);
+        }
         const int buttonWidth = juce::jmin(36, juce::jmax(1, (width - 8) / 3));
         auto edge = onLeft ? x + 4 : x + width - 4;
         for (auto* button : { close, maximise, minimise })
@@ -149,6 +163,7 @@ public:
             g.setColour(chrome.border.withMultipliedAlpha(0.45f));
             g.drawHorizontalLine(height - 1, 0.0f, static_cast<float>(width));
         }
+        if (window.getProperties().getWithDefault("se.workspaceCaption", false)) return;
         g.setColour(chrome.text.withMultipliedAlpha(window.isActiveWindow() ? 0.92f : 0.62f));
         g.setFont(juce::Font(juce::FontOptions(12.5f)));
         g.drawText(window.getName(), juce::Rectangle<int>(titleSpaceX + 8, 0,

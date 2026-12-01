@@ -55,6 +55,7 @@ public:
     void requestUserCloseAction();
     void requestActualQuit();
     void closeButtonPressed() override;
+    juce::BorderSize<int> getContentComponentBorder() const override;
     WindowControlKind findControlAtPoint(juce::Point<float> point) const override;
     bool keyPressed(const juce::KeyPress& key) override;
     void activeWindowStatusChanged() override;

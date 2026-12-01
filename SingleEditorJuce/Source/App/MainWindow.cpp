@@ -882,6 +882,11 @@ void MainWindow::openFileWhenReady(const juce::File& file)
     beginStartupAudioPrepare(file);
 }
 
+juce::BorderSize<int> MainWindow::getContentComponentBorder() const
+{
+    return WindowsWindowShell::contentBorder(*this, juce::DocumentWindow::getContentComponentBorder());
+}
+
 juce::Component::WindowControlKind MainWindow::findControlAtPoint(juce::Point<float> point) const
 {
     const auto chrome = WindowsWindowShell::findControlAtPoint(*this, point);

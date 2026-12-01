@@ -35,9 +35,25 @@ juce::Component::WindowControlKind WindowsWindowShell::findControlAtPoint(
                 && button->hitTest(pixel.x, pixel.y))
                 return kind;
         }
+        if (sharesTransportRow(window))
+            return Kind::client;
+        if (point.y >= compactCaptionHeight && !window.isUsingNativeTitleBar())
+            return Kind::client;
     }
 #endif
     return window.juce::DocumentWindow::findControlAtPoint(point);
+}
+
+juce::BorderSize<int> WindowsWindowShell::contentBorder(const juce::DocumentWindow& window, juce::BorderSize<int> border)
+{
+#if JUCE_WINDOWS
+    if (!window.isUsingNativeTitleBar() && !window.isKioskMode() && window.getTitleBarHeight() > 0)
+        border.setTop(window.getBorderThickness().getTop()
+                      + (sharesTransportRow(window) ? 0 : compactCaptionHeight));
+#else
+    juce::ignoreUnused(window);
+#endif
+    return border;
 }
 
 void WindowsWindowShell::setSimplePresentation(juce::DocumentWindow& window, bool simple)
@@ -52,6 +68,7 @@ void WindowsWindowShell::setSimplePresentation(juce::DocumentWindow& window, boo
 void WindowsWindowShell::configureWindow(juce::DocumentWindow& window) const
 {
 #if JUCE_WINDOWS
+    window.getProperties().set("se.workspaceCaption", true);
     window.setUsingNativeTitleBar(usesNativeFrame());
     // JUCE's Win32 peer needs its native-shadow flag to retain WS_CAPTION /
     // WS_THICKFRAME on an opaque custom frame. Without it Windows treats the

@@ -41,53 +41,56 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        const auto bounds = getLocalBounds().toFloat().reduced(0.75f);
-        if (bounds.isEmpty()) return;
+        auto body = getLocalBounds().toFloat().reduced(1.0f);
+        if (body.isEmpty()) return;
+        const auto ink = RendererVisualStyle::waveformHeadroom(RendererVisualStyle::waveformBlue());
+        const auto active = isMouseOverOrDragging() || hasKeyboardFocus(false);
+        if (active)
+        {
+            g.setColour(ink.withAlpha(0.08f));
+            g.fillRoundedRectangle(body, 5.0f);
+            if (hasKeyboardFocus(false))
+            {
+                g.setColour(ink.withAlpha(0.65f));
+                g.drawRoundedRectangle(body, 5.0f, 1.0f);
+            }
+        }
+        body.reduce(4.0f, 0.0f);
+        const auto chip = body.removeFromLeft(30.0f).withSizeKeepingCentre(30.0f, 18.0f);
+        g.setColour(ink.withAlpha(RendererVisualStyle::isNight() ? 0.18f : 0.10f));
+        g.fillRoundedRectangle(chip, 4.0f);
+        g.setColour(ink);
+        g.setFont(ModernTypography::font(11.5f, juce::Font::bold));
+        g.drawText("32F", chip, juce::Justification::centred);
+        body.removeFromLeft(5.0f);
+
         const auto peak = samplePeak.value_or(0.0f);
         const auto db = juce::Decibels::gainToDecibels(peak, -160.0f) + static_cast<float>(getValue());
-        const auto ink = db > 0.0f ? RendererVisualStyle::accentOrange() : RendererVisualStyle::waveformCyan();
-        const bool hover = isMouseOverOrDragging() || hasKeyboardFocus(false);
-        const auto radius = bounds.getHeight() * 0.5f;
-        g.setColour(RendererVisualStyle::panelBackground());
-        g.fillRoundedRectangle(bounds, radius);
-        g.setColour(ink.withAlpha(hover ? 0.17f : 0.09f));
-        g.fillRoundedRectangle(bounds, radius);
-        g.setColour(ink.withAlpha(hover ? 0.82f : 0.40f));
-        g.drawRoundedRectangle(bounds, radius, hasKeyboardFocus(false) ? 1.5f : 1.0f);
-
-        auto body = bounds.reduced(7.0f, 0.0f);
-        const bool compact = getWidth() < 135;
-        auto badge = body.removeFromLeft(compact ? 24.0f : 60.0f);
-        g.setColour(RendererVisualStyle::primaryText());
-        g.setFont(ModernTypography::font(10.5f, juce::Font::bold));
-        g.drawText(compact ? "32F" : "32 FLOAT", badge.removeFromLeft(compact ? 24.0f : 46.0f), juce::Justification::centred);
-        if (!compact)
-        {
-            const auto x = badge.getX() + 3.0f;
-            const auto y = bounds.getCentreY();
-            juce::Path wave;
-            wave.startNewSubPath(x, y);
-            wave.lineTo(x + 2.0f, y);
-            wave.lineTo(x + 4.0f, y - 4.0f);
-            wave.lineTo(x + 6.0f, y + 3.0f);
-            wave.lineTo(x + 8.0f, y);
-            g.setColour(ink);
-            g.strokePath(wave, juce::PathStrokeType(1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-        if (body.getWidth() < 34.0f) return;
-        g.setColour(ink.withAlpha(0.36f));
-        g.drawVerticalLine(juce::roundToInt(body.getX()), bounds.getY() + 5.0f, bounds.getBottom() - 5.0f);
-        body.removeFromLeft(4.0f);
-        auto grip = body.removeFromRight(7.0f);
-        g.setColour(RendererVisualStyle::secondaryText());
-        for (int i = -1; i <= 1; ++i)
-            g.fillEllipse(grip.getCentreX(), bounds.getCentreY() + 3.0f * i - 0.8f, 1.6f, 1.6f);
-        g.setColour(RendererVisualStyle::primaryText());
-        g.setFont(ModernTypography::font(11.0f));
         const auto value = !samplePeak ? juce::String::fromUTF8("…")
             : peak == 0.0f ? juce::String::fromUTF8("−∞")
             : (db > 0.0f ? "+" : "") + juce::String(db, 1);
-        g.drawText(value + (getWidth() < 104 ? "" : " dBFS"), body, juce::Justification::centred);
+        if (body.getWidth() >= 68.0f)
+        {
+            const auto grip = body.removeFromRight(10.0f);
+            const auto x = grip.getCentreX(), y = grip.getCentreY();
+            juce::Path arrows;
+            arrows.startNewSubPath(x - 2.4f, y - 1.7f);
+            arrows.lineTo(x, y - 4.0f); arrows.lineTo(x + 2.4f, y - 1.7f);
+            arrows.startNewSubPath(x - 2.4f, y + 1.7f);
+            arrows.lineTo(x, y + 4.0f); arrows.lineTo(x + 2.4f, y + 1.7f);
+            g.setColour((active ? ink : RendererVisualStyle::secondaryText()).withMultipliedAlpha(active ? 1.0f : 0.68f));
+            g.strokePath(arrows, juce::PathStrokeType(1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (body.getWidth() >= 54.0f)
+        {
+            const auto unit = body.removeFromRight(26.0f);
+            g.setColour(RendererVisualStyle::secondaryText());
+            g.setFont(ModernTypography::font(10.5f));
+            g.drawText("dBFS", unit, juce::Justification::centredLeft);
+        }
+        g.setColour(db > 0.0f ? ink : RendererVisualStyle::primaryText());
+        g.setFont(ModernTypography::font(12.0f, juce::Font::bold));
+        g.drawText(value, body, juce::Justification::centred);
     }
 
 private:

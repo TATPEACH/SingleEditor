@@ -36,6 +36,7 @@ public:
                           WaveformModel& waveformModelToUse);
     ~WaveformViewComponent() override;
     void setSimplePresentation(bool enabled);
+    void setDocumentHeading(const juce::String& name, bool dirty = false);
     WindowControlKind findControlAtPoint(juce::Point<float> point) const override;
     std::function<void()> onReturnToGeneral;
 

@@ -305,7 +305,7 @@ private:
     void refreshTimelineMarkers();
     void setModernAppearanceTheme(ModernTheme theme);
     void setModernSkin(ModernSkin skin);
-    void refreshFooterReadout();
+    void setEngineStatus(const juce::String& text, bool showNotice = true);
     void refreshWindowAndTitle();
     void applyChromePresentation(bool relayoutNow = true);
     void ensureWorkspaceModuleHost();
@@ -500,7 +500,8 @@ private:
 
     CustomTitleBarComponent titleBar;
     CardSurface actionBar;
-    CardSurface footerBar;
+    bool showWorkspaceNotice = false;
+    bool monitorGestureActive = false;
     ModernGlassSurface selectionPopup;
     struct BnkControls final
     {
@@ -578,8 +579,6 @@ private:
     juce::Label filePillLabel;
     ModernStatusLabel engineStatusLabel;
     ModernTransportTimeLabel transportStatusLabel;
-    ModernStatusLabel footerLeftLabel;
-    ModernStatusLabel footerRightLabel;
     std::unique_ptr<juce::FileChooser> fileChooser;
     std::unique_ptr<SaveEncodingOptionsDialog> encodingOptionsDialog;
     bool externalSourceSaveConflictPending = false;

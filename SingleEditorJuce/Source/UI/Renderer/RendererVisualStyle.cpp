@@ -127,6 +127,15 @@ juce::Colour RendererVisualStyle::accentOrange()
 juce::Colour RendererVisualStyle::accentBlue() { return colour(classicAccent, modernPalette().accent); }
 juce::Colour RendererVisualStyle::accentPurple() { return colour(0xff5a2d82, modernPalette().selectionText); }
 juce::Colour RendererVisualStyle::waveformBlue() { return colour(classicWaveform, modernPalette().waveform[0]); }
+juce::Colour RendererVisualStyle::waveformHeadroom(juce::Colour lane)
+{
+    if (isClassic() || isNight())
+        return lane.interpolatedWith(juce::Colours::white, 0.48f);
+    if (SkinStyle::isOriginal())
+        return lane.interpolatedWith(accentBlue(), 0.64f).darker(0.2f);
+    return lane.interpolatedWith(primaryText(), 0.36f);
+}
+
 juce::Colour RendererVisualStyle::waveformCyan() { return colour(0xff80bcbc, modernPalette().selection); }
 juce::Colour RendererVisualStyle::ghostHoverFill() { return isClassic() ? juce::Colour(0x140a246a) : juce::Colour(isNight() ? 0x12ffffff : 0x0d000000); }
 juce::Colour RendererVisualStyle::ghostPressedFill() { return isClassic() ? juce::Colour(0x240a246a) : juce::Colour(isNight() ? 0x20ffffff : 0x1a000000); }

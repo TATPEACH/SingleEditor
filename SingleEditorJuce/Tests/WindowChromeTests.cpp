@@ -30,6 +30,10 @@ public:
     void closeButtonPressed() override { ++closes; }
     void minimiseButtonPressed() override { ++minimises; }
     void maximiseButtonPressed() override { ++maximises; }
+    juce::BorderSize<int> getContentComponentBorder() const override
+    {
+        return WindowsWindowShell::contentBorder(*this, DocumentWindow::getContentComponentBorder());
+    }
     WindowControlKind findControlAtPoint(juce::Point<float> point) const override
     {
         return WindowsWindowShell::findControlAtPoint(*this, point);
@@ -102,7 +106,7 @@ void runWindowChromeTests()
     check(output.createDirectory().wasOk(), "create screenshot output");
     {
         TestWindow window;
-        check(!window.isUsingNativeTitleBar() && window.getTitleBarHeight() == 32,
+        check(!window.isUsingNativeTitleBar() && window.getTitleBarHeight() == WindowChromeLookAndFeel::captionHeight,
               "Modern uses the same custom caption from the first peer");
         check(window.isDropShadowEnabled()
                   && (window.getDesktopWindowStyleFlags() & juce::ComponentPeer::windowHasDropShadow) != 0
@@ -141,14 +145,17 @@ void runWindowChromeTests()
                     check(button->isVisible() && button->getWidth() == 36
                               && window.getTitleBarArea().contains(button->getBounds()),
                           "caption controls remain usable and inside the title at every size");
-                    check(!button->getBounds().intersects(window.content.getBounds()),
-                          "caption controls never overlap audio content");
+                    check(WindowsWindowShell::sharesTransportRow(window)
+                              ? button->isAlwaysOnTop() && button->getX() >= width - 120
+                              : !button->getBounds().intersects(window.content.getBounds()),
+                          "caption controls occupy their reserved workspace area");
                 }
                 check(min->getRight() <= max->getX() && max->getRight() <= close->getX(),
                       "window controls maintain their familiar right-side order");
                 check(min->getX() > 100, "small floating windows retain a draggable title span");
-                check(window.findControlAtPoint({ 80.0f, 18.0f }) == juce::Component::WindowControlKind::caption,
-                      "blank title area is a native caption hit target");
+                check(window.findControlAtPoint({ 80.0f, 18.0f }) == (WindowsWindowShell::sharesTransportRow(window)
+                          ? juce::Component::WindowControlKind::client : juce::Component::WindowControlKind::caption),
+                      "shared controls receive client hits and the narrow title remains draggable");
                 for (const auto& [button, kind] : {
                          std::pair { min, juce::Component::WindowControlKind::minimise },
                          std::pair { max, juce::Component::WindowControlKind::maximise },
@@ -185,7 +192,7 @@ void runWindowChromeTests()
             auto* closeBeforeSimple = window.getCloseButton();
             WindowsWindowShell::setSimplePresentation(window, true);
             check(window.getTitleBarHeight() == 0 && !window.getCloseButton()->isVisible()
-                      && window.content.getHeight() > contentBeforeSimple.getHeight()
+                      && window.content.getHeight() >= contentBeforeSimple.getHeight()
                       && window.getPeer() == peerBeforeSimple && window.getCloseButton() == closeBeforeSimple,
                   "Simple expands content without recreating the window peer or caption controls");
             WindowsWindowShell::setSimplePresentation(window, false);

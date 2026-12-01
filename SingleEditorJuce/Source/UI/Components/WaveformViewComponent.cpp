@@ -117,12 +117,14 @@ WaveformViewComponent::WaveformViewComponent(AudioEngine& engineToUse,
     addChildComponent(waveformTitle);
     waveformTitle.setText("Waveform", juce::dontSendNotification);
     waveformTitle.setFont(ModernTypography::font(13.0f, juce::Font::bold));
+    waveformTitle.setMinimumHorizontalScale(1.0f);
+    waveformTitle.setComponentID("waveform.document");
     waveformTitle.setInterceptsMouseClicks(false, false);
     addChildComponent(selectionSummary);
     selectionSummary.setInterceptsMouseClicks(false, false);
     selectionSummary.setComponentID("core.waveform.selection-summary");
     selectionSummary.setTitle("Waveform selection range and length");
-    selectionSummary.setText("Selection: --", juce::dontSendNotification);
+    selectionSummary.setJustificationType(juce::Justification::centredRight);
     selectionSummary.setFont(ModernTypography::font(11.0f));
     selectionSummary.setMinimumHorizontalScale(1.0f);
     addChildComponent(viewOptionsButton);
@@ -314,6 +316,17 @@ void WaveformViewComponent::paint(juce::Graphics& g)
     }
 }
 
+void WaveformViewComponent::setDocumentHeading(const juce::String& name, bool dirty)
+{
+    const auto title = name.isEmpty() ? juce::String("Waveform")
+                                      : (dirty ? juce::String::fromUTF8("• ") : juce::String()) + name;
+    if (waveformTitle.getText() != title)
+    {
+        waveformTitle.setText(title, juce::dontSendNotification);
+        waveformTitle.setTooltip(dirty ? name + " (unsaved changes)" : name);
+    }
+}
+
 void WaveformViewComponent::setSimplePresentation(bool enabled)
 {
     simplePresentation = enabled;
@@ -324,6 +337,7 @@ void WaveformViewComponent::setSimplePresentation(bool enabled)
 juce::Component::WindowControlKind WaveformViewComponent::findControlAtPoint(juce::Point<float> point) const
 {
     if (simplePresentation && getHeaderBounds().contains(point)
+        && !(floatPeak && floatPeak->getBounds().toFloat().contains(point))
         && !viewOptionsButton.getBounds().toFloat().contains(point)
         && !returnToGeneralButton.getBounds().toFloat().contains(point))
         return WindowControlKind::caption;
@@ -333,8 +347,8 @@ juce::Component::WindowControlKind WaveformViewComponent::findControlAtPoint(juc
 void WaveformViewComponent::resized()
 {
     const bool modern = !RendererVisualStyle::isClassic() && !ModernAppleLookAndFeel::isStartupSkin();
-    waveformTitle.setVisible(modern);
-    selectionSummary.setVisible(modern);
+    waveformTitle.setVisible(true);
+    selectionSummary.setVisible(false);
     viewOptionsButton.setVisible(modern);
     returnToGeneralButton.setVisible(modern && simplePresentation);
     for (auto* button : { &waveformTab, &spectralTab, &stackedViewButton, &mixedViewButton })
@@ -352,16 +366,19 @@ void WaveformViewComponent::resized()
         header.removeFromRight(30);
         viewOptionsButton.setBounds(header.removeFromRight(54).reduced(0, 4));
         header.removeFromRight(6);
-        waveformTitle.setBounds(header.removeFromLeft(juce::jmin(header.getWidth(), getWidth() < 500 ? 44 : 76)));
-        waveformTitle.setText(getWidth() < 500 ? "Wave" : "Waveform", juce::dontSendNotification);
         if (floatPeak)
         {
-            const auto width = juce::jmin(header.getWidth(), header.getWidth() >= 220 ? 148 : 87);
-            floatPeak->setBounds(header.removeFromLeft(width).reduced(0, 3));
-            header.removeFromLeft(7);
+            const int width = header.getWidth() >= 240 ? 122 : 85;
+            floatPeak->setBounds(header.removeFromRight(width).reduced(0, 2));
+            header.removeFromRight(6);
         }
-        selectionSummary.setBounds(header);
-        selectionSummary.setVisible(header.getWidth() >= 80);
+        if (selectionRange && header.getWidth() >= 316)
+        {
+            selectionSummary.setBounds(header.removeFromRight(208));
+            selectionSummary.setVisible(true);
+            header.removeFromRight(6);
+        }
+        waveformTitle.setBounds(header);
         for (auto* button : { &waveformTab, &spectralTab, &stackedViewButton, &mixedViewButton })
             button->setBounds({});
         if (!overview)
@@ -389,14 +406,13 @@ void WaveformViewComponent::resized()
     auto header = getHeaderBounds().toNearestInt();
     header.removeFromLeft(72);
     header.removeFromRight(72);
-    auto left = header.removeFromLeft(260);
-    auto right = header.removeFromRight(234);
+    auto left = header.removeFromLeft(104);
+    auto right = header.removeFromRight(216);
     if (floatPeak)
     {
-        const int width = juce::jmin(112, header.getWidth());
-        if (width >= 48) floatPeak->setBounds(header.removeFromLeft(width).reduced(0, 3));
-        else floatPeak->setBounds(getLocalBounds().reduced(6).removeFromTop(21).removeFromLeft(65));
+        floatPeak->setBounds(header.removeFromRight(juce::jmin(120, header.getWidth())).reduced(0, 2));
     }
+    waveformTitle.setBounds(header);
 
     constexpr auto iconTabWidth = 46;
     waveformTab.setBounds(left.removeFromLeft(iconTabWidth));
@@ -1389,6 +1405,7 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
         const auto displayZoom = verticalZoom / floatPeakHeadroom;
         const auto upperReference = WaveformPlotGeometry::sampleToY(1.0f, laneBounds, displayZoom);
         const auto lowerReference = WaveformPlotGeometry::sampleToY(-1.0f, laneBounds, displayZoom);
+        juce::Path overRange;
         if (floatPeak && floatPeakHeadroom > 1.0f)
         {
             juce::Graphics::ScopedSaveState reference(g);
@@ -1434,11 +1451,24 @@ void WaveformViewComponent::drawWaveforms(juce::Graphics& g, juce::Rectangle<flo
             g.drawVerticalLine(static_cast<int>(lineX), top, bottom);
             if (floatPeak && (maxValue > 1.0f || minValue < -1.0f))
             {
-                juce::Graphics::ScopedSaveState cap(g);
-                g.setColour(RendererVisualStyle::accentOrange());
-                if (maxValue > 1.0f) g.drawVerticalLine(static_cast<int>(lineX), top, std::min(bottom, upperReference + 1.0f));
-                if (minValue < -1.0f) g.drawVerticalLine(static_cast<int>(lineX), std::max(top, lowerReference - 1.0f), bottom);
+                if (maxValue > 1.0f)
+                    overRange.addRectangle(lineX, top, 1.0f, std::min(bottom, upperReference) - top);
+                if (minValue < -1.0f)
+                {
+                    const auto edge = std::max(top, lowerReference);
+                    overRange.addRectangle(lineX, edge, 1.0f, bottom - edge);
+                }
             }
+        }
+        if (!overRange.isEmpty())
+        {
+            const auto tip = RendererVisualStyle::waveformHeadroom(colour);
+            const auto edge = colour.interpolatedWith(tip, 0.38f);
+            juce::ColourGradient gradient(tip, 0.0f, laneBounds.getY(), tip, 0.0f, laneBounds.getBottom(), false);
+            for (const auto y : { upperReference, lowerReference })
+                gradient.addColour(juce::jlimit(0.0, 1.0, static_cast<double>((y - laneBounds.getY()) / laneBounds.getHeight())), edge);
+            g.setGradientFill(gradient);
+            g.fillPath(overRange);
         }
 
         if (showAmplitudeScale)
@@ -1973,13 +2003,15 @@ void WaveformViewComponent::updateSelectionFromPosition(float x)
 
 void WaveformViewComponent::notifySelectionChanged()
 {
+    const bool selectionToggled = selectionRange.has_value() != selectionSummary.getText().isNotEmpty();
     const auto summary = selectionRange.has_value()
         ? formatRulerLabel(selectionRange->getStart(), 0.001) + " - "
             + formatRulerLabel(selectionRange->getEnd(), 0.001) + "   Length "
             + formatRulerLabel(selectionRange->getLength(), 0.001)
-        : juce::String("Selection: --");
+        : juce::String();
     selectionSummary.setText(summary, juce::dontSendNotification);
     selectionSummary.setTooltip(summary);
+    if (selectionToggled) resized();
     if (onSelectionChanged)
         onSelectionChanged(selectionRange);
 }
